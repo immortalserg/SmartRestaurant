@@ -29,3 +29,14 @@ Each branch supports combined cashier/cook operation and separate cashier/kitche
 ## Native URY interoperability
 
 SmartRestaurant is an optional frontend, not a replacement for URY or ERPNext. Native URY POS, kitchen and administration must remain usable independently. ERPNext and URY own operational records, including items, prices, orders, invoices, payments and stock. SmartRestaurant must use supported native APIs and preserve native validation and workflows. Local storage is limited to frontend preferences and extended workplace configuration; it must not become a second operational ledger. Native changes must be re-read before writes; conflicts between native assignments and extended assignments must be shown rather than silently overwritten. Native URY roles and employee assignments must be maintained for users who use native URY. Administrator test roles do not restrict native Administrator privileges. Multi-branch switching and native role permissions require integration testing before activation. Test native POS and SmartRestaurant against the same test restaurant before production use.
+
+
+## Configurable dishes and order modifiers
+
+- Reusable modifier groups assignable to multiple dishes: ingredient exclusions, sauces, extras, sizes, cooking preferences and combo selections.
+- Single/multiple choice, required/optional groups, minimum/maximum selections, defaults, per-option price adjustments, availability and translations.
+- Preserve selected modifiers per order line, including identical dishes with different selections; validate options and prices on the server.
+- Display exclusions, additions and notes on kitchen tickets and KDS. Preserve the selected options and price snapshot in order history.
+- Link ingredient-changing options to stock items and quantities where applicable; calculate recipe deltas, cost and allergen information. Exclusion is not a guarantee against cross-contact.
+- Investigate native URY modifier support and ERPNext transaction representation before implementing writes. Prefer native supported records and workflows; do not silently discard modifiers in original URY POS or kitchen interfaces. If native interoperability is incomplete, explicitly expose the limitation and block unsupported order flows rather than lose selections.
+- Use item variants for independently stocked or priced variants where appropriate, not for every possible combination of ingredient modifiers.
