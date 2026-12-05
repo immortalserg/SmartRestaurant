@@ -3,7 +3,7 @@ import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 
-app = FastAPI(title="SmartRestaurant", version="0.1.36-dev")
+app = FastAPI(title="SmartRestaurant", version="0.1.37-dev")
 
 @app.get("/health")
 def health():
@@ -985,7 +985,7 @@ def workspace():
         if p.scheme in ("http","https") and p.hostname and not p.username and not p.password:
             links.append(("URY POS",pos))
     cards="".join('<a target="_blank" rel="noopener noreferrer" href="'+escape(url,quote=True)+'">'+escape(label)+'</a>' for label,url in links)
-    return '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SmartRestaurant</title><style>body{font:16px system-ui;max-width:760px;margin:50px auto;padding:20px;background:#f4f5f7;color:#18202a}a{display:block;background:white;padding:20px;margin:12px 0;border-radius:12px;color:#245b46;text-decoration:none}p{line-height:1.5}</style><h1>SmartRestaurant</h1><p>Выберите рабочий интерфейс. Для штатных приложений используется вход ERPNext.</p>'+cards+'<a href="/">Администрирование SmartRestaurant</a><p>Единая авторизация SmartRestaurant ещё не подключена.</p></html>'
+    return '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SmartRestaurant</title><style>body{font:16px system-ui;max-width:760px;margin:50px auto;padding:20px;background:#f4f5f7;color:#18202a}a{display:block;background:white;padding:20px;margin:12px 0;border-radius:12px;color:#245b46;text-decoration:none}p{line-height:1.5}</style><h1>SmartRestaurant</h1><p>Выберите рабочий интерфейс. Для штатных приложений используется вход ERPNext.</p>'+cards+'<a href="/login">Вход сотрудника SmartRestaurant (тест)</a><a href="/">Администрирование SmartRestaurant</a><p>Единая авторизация SmartRestaurant ещё не подключена.</p></html>'
 
 class LoginCheck(BaseModel):
     username: str = Field(min_length=1,max_length=254)
@@ -1012,3 +1012,7 @@ async def check_native_login(data: LoginCheck):
         raise HTTPException(502,"Native authentication unavailable")
     except httpx.RequestError:
         raise HTTPException(502,"ERPNext connection failed")
+
+@app.get("/login",response_class=HTMLResponse)
+def employee_login_page():
+    return """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SmartRestaurant — Вход</title><style>body{font:16px system-ui;background:#f4f5f7;color:#18202a;display:grid;place-items:center;min-height:95vh}main{background:white;padding:32px;border-radius:16px;width:min(360px,80vw)}label,input,button{display:block;width:100%;box-sizing:border-box}input,button{padding:12px;margin:8px 0 18px;border-radius:8px;border:1px solid #ccc}button{background:#245b46;color:white;cursor:pointer}a{color:#245b46}</style><main><h1>SmartRestaurant</h1><p>Проверка входа сотрудника</p><form id="login"><label>Логин<input name="username" autocomplete="username" required></label><label>Пароль<input name="password" type="password" autocomplete="current-password" required></label><button>Проверить вход</button></form><p id="status" role="status"></p><a href="/workspace">Оригинальные интерфейсы ERPNext / URY</a></main><script>const f=document.getElementById('login'),s=document.getElementById('status');f.onsubmit=async e=>{e.preventDefault();const b=f.querySelector('button');b.disabled=true;s.textContent='Проверка...';try{const r=await fetch('/api/auth/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(f)))});const d=await r.json();s.textContent=r.ok?'Учётная запись подтверждена: '+d.user+'. Рабочая сессия пока не создаётся.':r.status===401?'Неверные данные или учётная запись отключена.':r.status===429?'Слишком много попыток. Попробуйте позже.':'Ошибка проверки входа.'}catch(e){s.textContent='Ошибка подключения'}finally{f.elements.namedItem('password').value='';b.disabled=false}};</script></html>"""
