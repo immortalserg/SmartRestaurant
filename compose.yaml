@@ -1,0 +1,10 @@
+services:
+  smartrestaurant:
+    build: .
+    ports:
+      - "8076:8076"
+    restart: unless-stopped
+    environment:
+      ERPNEXT_URL: ${ERPNEXT_URL:-http://192.168.20.99:8075}
+      ERPNEXT_USER: ${ERPNEXT_USER:-Administrator}
+      ERPNEXT_PASSWORD: ${ERPNEXT_PASSWORD:?Set ERPNEXT_PASSWORD in .env}
