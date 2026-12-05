@@ -1,9 +1,9 @@
 import os
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 
-app = FastAPI(title="SmartRestaurant", version="0.1.38-dev")
+app = FastAPI(title="SmartRestaurant", version="0.1.39-dev")
 
 @app.get("/health")
 def health():
@@ -992,7 +992,7 @@ class LoginCheck(BaseModel):
     password: SecretStr
 
 @app.post("/api/auth/check")
-async def check_native_login(data: LoginCheck):
+async def check_native_login(data: LoginCheck, request: Request, response: Response):
     # Credential verification only; no application session is issued yet.
     try:
         async with httpx.AsyncClient(base_url=os.environ["ERPNEXT_URL"].rstrip("/"),timeout=20,follow_redirects=False) as client:
@@ -1007,7 +1007,22 @@ async def check_native_login(data: LoginCheck):
             user=res.json().get("message")
             if not isinstance(user,str) or not user or user=="Guest":
                 raise HTTPException(401,"Native login not completed")
-            return {"authenticated":True,"user":user,"session_created":False}
+            sid=client.cookies.get("sid")
+            if not sid or sid=="Guest":
+                raise HTTPException(401,"Native session unavailable")
+            import time
+            now=time.monotonic()
+            for token,entry in list(employee_sessions.items()):
+                if entry[2]<=now:
+                    employee_sessions.pop(token,None)
+            if len(employee_sessions)>=1000:
+                raise HTTPException(503,"Session capacity reached")
+            employee_sessions.pop(request.cookies.get("sr_session",""),None)
+            token=secrets.token_urlsafe(32)
+            employee_sessions[token]=(user,sid,now+28800)
+            response.set_cookie("sr_session",token,httponly=True,samesite="strict",secure=request.url.scheme=="https" or os.environ.get("SESSION_COOKIE_SECURE")=="1",max_age=28800,path="/")
+            response.headers["Cache-Control"]="no-store"
+            return {"authenticated":True,"user":user,"session_created":True}
     except httpx.HTTPStatusError:
         raise HTTPException(502,"Native authentication unavailable")
     except httpx.RequestError:
@@ -1015,7 +1030,7 @@ async def check_native_login(data: LoginCheck):
 
 @app.get("/login",response_class=HTMLResponse)
 def employee_login_page():
-    return """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SmartRestaurant — Вход</title><style>body{font:16px system-ui;background:#f4f5f7;color:#18202a;display:grid;place-items:center;min-height:95vh}main{background:white;padding:32px;border-radius:16px;width:min(360px,80vw)}label,input,button{display:block;width:100%;box-sizing:border-box}input,button{padding:12px;margin:8px 0 18px;border-radius:8px;border:1px solid #ccc}button{background:#245b46;color:white;cursor:pointer}a{color:#245b46}</style><main><h1>SmartRestaurant</h1><p>Проверка входа сотрудника</p><form id="login"><label>Логин<input name="username" autocomplete="username" required></label><label>Пароль<input name="password" type="password" autocomplete="current-password" required></label><button>Проверить вход</button></form><p id="status" role="status"></p><a href="/workspace">Оригинальные интерфейсы ERPNext / URY</a></main><script>const f=document.getElementById('login'),s=document.getElementById('status');f.onsubmit=async e=>{e.preventDefault();const b=f.querySelector('button');b.disabled=true;s.textContent='Проверка...';try{const r=await fetch('/api/auth/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(f)))});const d=await r.json();s.textContent=r.ok?'Учётная запись подтверждена: '+d.user+'. Рабочая сессия пока не создаётся.':r.status===401?'Неверные данные или учётная запись отключена.':r.status===429?'Слишком много попыток. Попробуйте позже.':'Ошибка проверки входа.'}catch(e){s.textContent='Ошибка подключения'}finally{f.elements.namedItem('password').value='';b.disabled=false}};</script></html>"""
+    return """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SmartRestaurant — Вход</title><style>body{font:16px system-ui;background:#f4f5f7;color:#18202a;display:grid;place-items:center;min-height:95vh}main{background:white;padding:32px;border-radius:16px;width:min(360px,80vw)}label,input,button{display:block;width:100%;box-sizing:border-box}input,button{padding:12px;margin:8px 0 18px;border-radius:8px;border:1px solid #ccc}button{background:#245b46;color:white;cursor:pointer}a{color:#245b46}</style><main><h1>SmartRestaurant</h1><p>Вход сотрудника</p><form id="login"><label>Логин<input name="username" autocomplete="username" required></label><label>Пароль<input name="password" type="password" autocomplete="current-password" required></label><button>Войти</button></form><p id="status" role="status"></p><a href="/workspace">Оригинальные интерфейсы ERPNext / URY</a></main><script>const f=document.getElementById('login'),s=document.getElementById('status');f.onsubmit=async e=>{e.preventDefault();const b=f.querySelector('button');b.disabled=true;s.textContent='Проверка...';try{const r=await fetch('/api/auth/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(f)))});const d=await r.json();if(r.ok&&d.session_created){location.replace('/employee');return}s.textContent=r.ok?'Учётная запись подтверждена':r.status===401?'Неверные данные или учётная запись отключена.':r.status===429?'Слишком много попыток. Попробуйте позже.':'Ошибка проверки входа.'}catch(e){s.textContent='Ошибка подключения'}finally{f.elements.namedItem('password').value='';b.disabled=false}};</script></html>"""
 
 class EmployeePasswordEdit(BaseModel):
     employee: str
@@ -1044,3 +1059,39 @@ async def reset_employee_password(data: EmployeePasswordEdit,x_setup_key: str = 
         raise HTTPException(502,{"stage":"reset employee password","upstream_status":exc.response.status_code})
     except httpx.RequestError:
         raise HTTPException(502,"ERPNext connection failed")
+
+employee_sessions = {}
+
+async def current_employee(request: Request):
+    import time
+    token=request.cookies.get("sr_session","")
+    entry=employee_sessions.get(token)
+    if not entry or entry[2]<=time.monotonic():
+        employee_sessions.pop(token,None)
+        raise HTTPException(401,"Session expired")
+    user,sid,_=entry
+    try:
+        async with httpx.AsyncClient(base_url=os.environ["ERPNEXT_URL"].rstrip("/"),timeout=20,cookies={"sid":sid}) as client:
+            res=await client.get("/api/method/frappe.auth.get_logged_user")
+            if res.status_code in (401,403) or (res.is_success and res.json().get("message")!=user):
+                employee_sessions.pop(token,None)
+                raise HTTPException(401,"Native session expired")
+            res.raise_for_status()
+    except httpx.HTTPError:
+        raise HTTPException(502,"ERPNext unavailable")
+    return user
+
+@app.get("/api/auth/me")
+async def employee_me(request: Request,response: Response):
+    response.headers["Cache-Control"]="no-store"
+    return {"user":await current_employee(request)}
+
+@app.post("/api/auth/logout")
+async def employee_logout(request: Request,response: Response):
+    employee_sessions.pop(request.cookies.get("sr_session",""),None)
+    response.delete_cookie("sr_session",path="/")
+    return {"logged_out":True}
+
+@app.get("/employee",response_class=HTMLResponse)
+def employee_home():
+    return """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SmartRestaurant</title><style>body{font:16px system-ui;background:#f4f5f7;color:#18202a;max-width:760px;margin:50px auto;padding:24px}main{background:white;padding:28px;border-radius:16px}button{padding:12px;border:0;border-radius:8px;background:#245b46;color:white}</style><main><h1>SmartRestaurant</h1><p id="identity">Проверка сессии...</p><section id="work" hidden><p>Рабочий кабинет сотрудника. Выбор рабочих мест будет добавлен следующим этапом.</p><a href="/workspace">Оригинальные интерфейсы ERPNext / URY</a></section><p><button id="logout">Выйти</button></p></main><script>const s=document.getElementById('identity');async function load(){try{const r=await fetch('/api/auth/me',{cache:'no-store'});if(r.status===401){location.replace('/login');return}if(!r.ok)throw Error();const d=await r.json();s.textContent='Пользователь: '+d.user;document.getElementById('work').hidden=false}catch(e){s.textContent='Не удалось проверить сессию'}}document.getElementById('logout').onclick=async()=>{try{const r=await fetch('/api/auth/logout',{method:'POST'});if(r.ok)location.replace('/login');else throw Error()}catch(e){s.textContent='Не удалось завершить сессию'}};load();</script></html>"""
