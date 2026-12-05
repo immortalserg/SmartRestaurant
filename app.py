@@ -3,7 +3,7 @@ import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 
-app = FastAPI(title="SmartRestaurant", version="0.1.6-dev")
+app = FastAPI(title="SmartRestaurant", version="0.1.7-dev")
 
 @app.get("/health")
 def health():
@@ -38,7 +38,7 @@ async def preflight():
 
 @app.get("/", response_class=HTMLResponse)
 def index():
-    return """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SmartRestaurant</title><style>body{font:16px system-ui;max-width:760px;margin:60px auto;padding:24px;background:#f4f5f7;color:#18202a}main{background:white;padding:28px;border-radius:16px}button{padding:12px 20px;border:0;border-radius:8px;background:#245b46;color:white;cursor:pointer}pre{white-space:pre-wrap}</style><main><h1>SmartRestaurant</h1><h2>Проверка подключения</h2><p>Проверка существующих записей ERPNext без изменения данных.</p><button id="check">Проверить</button><pre id="result"></pre><hr><h2>Первоначальная настройка ERPNext</h2><p>Первый этап: создание компании. Ресторан и касса будут настроены отдельно.</p><form id="setup"><label>Название компании<input name="company_name" required value="Restaurant"></label><label>Сокращение<input name="company_abbr" required pattern="[A-Z0-9]{2,5}" value="REST"></label><label>Название банковского счёта<input name="bank_account" required value="Bank"></label><label>План счетов (точное название ERPNext)<input name="chart_of_accounts" required value="Standard"></label><label>Начало финансового года<input type="date" name="fy_start_date" required></label><label>Конец финансового года<input type="date" name="fy_end_date" required></label><p>Люксембург · EUR · Europe/Luxembourg · English</p><label>Ключ настройки<input type="password" id="key" required autocomplete="off"></label><label><input type="checkbox" name="confirm" required> Подтверждаю создание компании в чистой системе</label><button id="submit" type="submit">Создать компанию</button></form><pre id="setupResult"></pre><style>label{display:block;margin:14px 0}input:not([type=checkbox]){display:block;width:100%;box-sizing:border-box;padding:10px;margin-top:5px;border:1px solid #bbb;border-radius:6px}button:disabled{opacity:.5}</style><script>const f=document.getElementById('setup');const y=new Date().getFullYear();f.elements.fy_start_date.value=y+'-01-01';f.elements.fy_end_date.value=y+'-12-31';f.onsubmit=async e=>{e.preventDefault();const b=document.getElementById('submit'),o=document.getElementById('setupResult');b.disabled=true;o.textContent='Настройка…';const data=Object.fromEntries(new FormData(f));data.confirm=f.elements.confirm.checked;try{const r=await fetch('/api/setup/company',{method:'POST',headers:{'Content-Type':'application/json','X-Setup-Key':document.getElementById('key').value},body:JSON.stringify(data)});o.textContent=JSON.stringify(await r.json(),null,2)}catch(e){o.textContent='Ошибка связи. Проверьте состояние ERPNext перед повтором.'}finally{b.disabled=false}}</script><hr><h2>Рабочие пользователи</h2><form id="employee"><label>Имя<input name="first_name" required></label><label>Email<input name="email" type="email" required></label><label>Пароль<input name="password" type="password" minlength="12" required autocomplete="new-password"></label><label><input type="checkbox" name="cashier" checked> Кассир</label><label><input type="checkbox" name="cook" checked> Повар</label><label>Ключ настройки<input id="employeeKey" type="password" required></label><button>Создать пользователя</button></form><pre id="employeeResult"></pre><script>document.getElementById('employee').onsubmit=async e=>{e.preventDefault();const f=e.target,b=f.querySelector('button'),o=document.getElementById('employeeResult');b.disabled=true;try{const d=Object.fromEntries(new FormData(f));d.roles=['cashier','cook'].filter(x=>f.elements[x].checked);delete d.cashier;delete d.cook;const r=await fetch('/api/setup/employee',{method:'POST',headers:{'Content-Type':'application/json','X-Setup-Key':document.getElementById('employeeKey').value},body:JSON.stringify(d)});o.textContent=JSON.stringify(await r.json(),null,2);if(r.ok)f.elements.password.value=''}catch(e){o.textContent='Ошибка связи'}finally{b.disabled=false}}</script></main><script>document.getElementById('check').onclick=async()=>{const out=document.getElementById('result');out.textContent='Проверка…';try{const r=await fetch('/api/preflight');out.textContent=JSON.stringify(await r.json(),null,2)}catch(e){out.textContent='Ошибка подключения'}}</script></html>"""
+    return """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SmartRestaurant</title><style>body{font:16px system-ui;max-width:760px;margin:60px auto;padding:24px;background:#f4f5f7;color:#18202a}main{background:white;padding:28px;border-radius:16px}button{padding:12px 20px;border:0;border-radius:8px;background:#245b46;color:white;cursor:pointer}pre{white-space:pre-wrap}</style><main><h1>SmartRestaurant</h1><h2>Проверка подключения</h2><p>Проверка существующих записей ERPNext без изменения данных.</p><button id="check">Проверить</button><pre id="result"></pre><hr><h2>Первоначальная настройка ERPNext</h2><p>Первый этап: создание компании. Ресторан и касса будут настроены отдельно.</p><form id="setup"><label>Название компании<input name="company_name" required value="Restaurant"></label><label>Сокращение<input name="company_abbr" required pattern="[A-Z0-9]{2,5}" value="REST"></label><label>Название банковского счёта<input name="bank_account" required value="Bank"></label><label>План счетов (точное название ERPNext)<input name="chart_of_accounts" required value="Standard"></label><label>Начало финансового года<input type="date" name="fy_start_date" required></label><label>Конец финансового года<input type="date" name="fy_end_date" required></label><p>Люксембург · EUR · Europe/Luxembourg · English</p><label>Ключ настройки<input type="password" id="key" required autocomplete="off"></label><label><input type="checkbox" name="confirm" required> Подтверждаю создание компании в чистой системе</label><button id="submit" type="submit">Создать компанию</button></form><pre id="setupResult"></pre><style>label{display:block;margin:14px 0}input:not([type=checkbox]){display:block;width:100%;box-sizing:border-box;padding:10px;margin-top:5px;border:1px solid #bbb;border-radius:6px}button:disabled{opacity:.5}</style><script>const f=document.getElementById('setup');const y=new Date().getFullYear();f.elements.fy_start_date.value=y+'-01-01';f.elements.fy_end_date.value=y+'-12-31';f.onsubmit=async e=>{e.preventDefault();const b=document.getElementById('submit'),o=document.getElementById('setupResult');b.disabled=true;o.textContent='Настройка…';const data=Object.fromEntries(new FormData(f));data.confirm=f.elements.confirm.checked;try{const r=await fetch('/api/setup/company',{method:'POST',headers:{'Content-Type':'application/json','X-Setup-Key':document.getElementById('key').value},body:JSON.stringify(data)});o.textContent=JSON.stringify(await r.json(),null,2)}catch(e){o.textContent='Ошибка связи. Проверьте состояние ERPNext перед повтором.'}finally{b.disabled=false}}</script><hr><h2>Рабочие пользователи</h2><form id="employee"><label>Имя<input name="first_name" required></label><label>Email<input name="email" type="email" required></label><label>Пароль<input name="password" type="password" minlength="12" required autocomplete="new-password"></label><label><input type="checkbox" name="cashier" checked> Кассир</label><label><input type="checkbox" name="cook" checked> Повар</label><label>Ключ настройки<input id="employeeKey" type="password" required></label><button>Создать пользователя</button></form><pre id="employeeResult"></pre><script>document.getElementById('employee').onsubmit=async e=>{e.preventDefault();const f=e.target,b=f.querySelector('button'),o=document.getElementById('employeeResult');b.disabled=true;try{const d=Object.fromEntries(new FormData(f));d.roles=['cashier','cook'].filter(x=>f.elements[x].checked);delete d.cashier;delete d.cook;const r=await fetch('/api/setup/employee',{method:'POST',headers:{'Content-Type':'application/json','X-Setup-Key':document.getElementById('employeeKey').value},body:JSON.stringify(d)});o.textContent=JSON.stringify(await r.json(),null,2);if(r.ok)f.elements.password.value=''}catch(e){o.textContent='Ошибка связи'}finally{b.disabled=false}}</script><hr><h2>Добавить филиал</h2><form id="branchForm"><label>Филиал<input name="branch" value="Restaurant" required></label><label>Зал<input name="room" value="Main Hall" required></label><label>Email кассира<input name="employee" type="email" required></label><label>Ключ настройки<input id="branchKey" type="password" required></label><button>Создать филиал и зал</button></form><pre id="branchResult"></pre><script>document.getElementById('branchForm').onsubmit=async e=>{e.preventDefault();const f=e.target,b=f.querySelector('button'),o=document.getElementById('branchResult');b.disabled=true;try{const r=await fetch('/api/setup/branch',{method:'POST',headers:{'Content-Type':'application/json','X-Setup-Key':document.getElementById('branchKey').value},body:JSON.stringify(Object.fromEntries(new FormData(f)))});o.textContent=JSON.stringify(await r.json(),null,2)}catch(e){o.textContent='Ошибка связи'}finally{b.disabled=false}}</script></main><script>document.getElementById('check').onclick=async()=>{const out=document.getElementById('result');out.textContent='Проверка…';try{const r=await fetch('/api/preflight');out.textContent=JSON.stringify(await r.json(),null,2)}catch(e){out.textContent='Ошибка подключения'}}</script></html>"""
 
 from pydantic import BaseModel, Field
 from datetime import date
@@ -133,3 +133,58 @@ async def setup_employee(data: EmployeeInput, x_setup_key: str = Header(default=
         raise HTTPException(502, {"stage": stage, "upstream_status": exc.response.status_code, "exception_type": payload.get("exc_type"), "server_messages": str(payload.get("_server_messages", ""))[:2000].replace(data.password.get_secret_value(), "[redacted]")})
     except (httpx.RequestError, KeyError, ValueError) as exc:
         raise HTTPException(502, {"stage": stage, "error_type": type(exc).__name__})
+
+from urllib.parse import quote
+
+class BranchSetup(BaseModel):
+    branch: str = Field(min_length=1, max_length=100)
+    room: str = Field(min_length=1, max_length=100)
+    employee: str = Field(min_length=1, max_length=140)
+
+@app.post("/api/setup/branch")
+async def branch_setup(data: BranchSetup, x_setup_key: str = Header(default="")):
+    key = os.environ.get("SETUP_KEY", "")
+    if not key or not secrets.compare_digest(key, x_setup_key):
+        raise HTTPException(403, "Invalid setup key")
+    stage = "login"
+    completed = []
+    try:
+        async with httpx.AsyncClient(base_url=os.environ["ERPNEXT_URL"].rstrip("/"), timeout=30) as client:
+            res = await client.post("/api/method/login", data={"usr": os.environ.get("ERPNEXT_USER", "Administrator"), "pwd": os.environ["ERPNEXT_PASSWORD"]})
+            res.raise_for_status()
+            def path(dt, name=None):
+                return "/api/resource/" + quote(dt, safe="") + ("/" + quote(name, safe="") if name else "")
+            async def get(dt, name):
+                res = await client.get(path(dt, name))
+                if res.status_code == 404:
+                    return None
+                res.raise_for_status()
+                return res.json()["data"]
+            async def create(dt, values):
+                res = await client.post(path(dt), json=values)
+                res.raise_for_status()
+                return res.json()["data"]
+            stage = "validate employee"
+            employee = await get("User", data.employee.lower())
+            if not employee or "URY Cashier" not in {x["role"] for x in employee.get("roles", [])}:
+                raise HTTPException(409, "Existing cashier required")
+            stage = "check existing records"
+            branch = await get("Branch", data.branch)
+            room = await get("URY Room", data.room)
+            if room and room.get("branch") != data.branch:
+                raise HTTPException(409, "Room belongs to another branch")
+            if branch and not any(x.get("user") == employee["name"] for x in branch.get("user", [])):
+                raise HTTPException(409, "Existing branch has different staff")
+            stage = "create branch"
+            if not branch:
+                branch = await create("Branch", {"branch": data.branch, "user": [{"user": employee["name"]}]})
+            completed.append(branch["name"])
+            stage = "create room"
+            if not room:
+                room = await create("URY Room", {"name": data.room, "__newname": data.room, "branch": branch["name"]})
+            completed.append(room["name"])
+            return {"branch": branch["name"], "room": room["name"], "employee": employee["name"], "next": "Restaurant and POS configuration"}
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(502, {"stage": stage, "upstream_status": exc.response.status_code, "completed": completed})
+    except (httpx.RequestError, KeyError, ValueError) as exc:
+        raise HTTPException(502, {"stage": stage, "error_type": type(exc).__name__, "completed": completed})
