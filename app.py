@@ -3,7 +3,7 @@ import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 
-app = FastAPI(title="SmartRestaurant", version="0.1.5-dev")
+app = FastAPI(title="SmartRestaurant", version="0.1.6-dev")
 
 @app.get("/health")
 def health():
@@ -126,6 +126,10 @@ async def setup_employee(data: EmployeeInput, x_setup_key: str = Header(default=
             response.raise_for_status()
             return {"user": response.json()["data"]["name"], "roles": roles, "enabled": False, "next": "Assign branch and verify permissions before enabling"}
     except httpx.HTTPStatusError as exc:
-        raise HTTPException(502, {"stage": stage, "upstream_status": exc.response.status_code})
+        try:
+            payload = exc.response.json()
+        except ValueError:
+            payload = {}
+        raise HTTPException(502, {"stage": stage, "upstream_status": exc.response.status_code, "exception_type": payload.get("exc_type"), "server_messages": str(payload.get("_server_messages", ""))[:2000].replace(data.password.get_secret_value(), "[redacted]")})
     except (httpx.RequestError, KeyError, ValueError) as exc:
         raise HTTPException(502, {"stage": stage, "error_type": type(exc).__name__})
