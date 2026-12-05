@@ -3,7 +3,7 @@ import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 
-app = FastAPI(title="SmartRestaurant", version="0.1.4-dev")
+app = FastAPI(title="SmartRestaurant", version="0.1.5-dev")
 
 @app.get("/health")
 def health():
@@ -108,7 +108,16 @@ async def setup_employee(data: EmployeeInput, x_setup_key: str = Header(default=
             response.raise_for_status()
             available = {x["name"] for x in response.json()["data"]}
             # Do not guess kitchen privileges or assign an administrative role.
-            mapping = {"cashier": "URY Cashier", "cook": "URY Chef"}
+            mapping = {"cashier": "URY Cashier", "cook": "SmartRestaurant Cook"}
+            if "cook" in data.roles:
+                stage = "discover kitchen role"
+                response = await client.get("/api/resource/Role/SmartRestaurant%20Cook")
+                if response.status_code == 404:
+                    stage = "create kitchen role"
+                    response = await client.post("/api/resource/Role", json={"role_name": "SmartRestaurant Cook", "desk_access": 0})
+                response.raise_for_status()
+                available.add("SmartRestaurant Cook")
+            stage = "role discovery"
             roles = sorted({mapping[x] for x in data.roles})
             if not set(roles).issubset(available):
                 raise HTTPException(409, {"stage": stage, "missing_roles": sorted(set(roles)-available), "available_ury_roles": sorted(available)})
