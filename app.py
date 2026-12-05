@@ -3,7 +3,7 @@ import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 
-app = FastAPI(title="SmartRestaurant", version="0.1.0-dev")
+app = FastAPI(title="SmartRestaurant", version="0.1.1-dev")
 
 @app.get("/health")
 def health():
@@ -12,18 +12,29 @@ def health():
 @app.get("/api/preflight")
 async def preflight():
     url = os.environ.get("ERPNEXT_URL", "").rstrip("/")
+    stage = "login"
+    result = {}
     try:
         async with httpx.AsyncClient(base_url=url, timeout=20) as client:
             response = await client.post("/api/method/login", data={"usr": os.environ.get("ERPNEXT_USER", "Administrator"), "pwd": os.environ["ERPNEXT_PASSWORD"]})
             response.raise_for_status()
-            result = {}
+            stage = "verify session"
+            response = await client.get("/api/method/frappe.auth.get_logged_user")
+            response.raise_for_status()
+            user = response.json().get("message")
+            if not user or user == "Guest":
+                raise ValueError("Invalid session")
             for name in ("Company", "Branch", "Warehouse", "POS Profile"):
+                stage = name
                 response = await client.get("/api/resource/" + name, params={"fields": '["name"]', "limit_page_length": 100})
                 response.raise_for_status()
                 result[name] = response.json()["data"]
             return {"connected": True, "records": result}
-    except (httpx.HTTPError, KeyError, ValueError):
-        raise HTTPException(502, "ERPNext connection or API check failed")
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(502, {"stage": stage, "upstream_status": exc.response.status_code, "error": "ERPNext rejected request", "completed_checks": list(result)})
+    except (httpx.RequestError, KeyError, ValueError) as exc:
+        raise HTTPException(502, {"stage": stage, "error_type": type(exc).__name__, "completed_checks": list(result)})
+
 
 @app.get("/", response_class=HTMLResponse)
 def index():
