@@ -3,7 +3,7 @@ import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 
-app = FastAPI(title="SmartRestaurant", version="0.1.34-dev")
+app = FastAPI(title="SmartRestaurant", version="0.1.35-dev")
 
 @app.get("/health")
 def health():
@@ -986,3 +986,29 @@ def workspace():
             links.append(("URY POS",pos))
     cards="".join('<a target="_blank" rel="noopener noreferrer" href="'+escape(url,quote=True)+'">'+escape(label)+'</a>' for label,url in links)
     return '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SmartRestaurant</title><style>body{font:16px system-ui;max-width:760px;margin:50px auto;padding:20px;background:#f4f5f7;color:#18202a}a{display:block;background:white;padding:20px;margin:12px 0;border-radius:12px;color:#245b46;text-decoration:none}p{line-height:1.5}</style><h1>SmartRestaurant</h1><p>Выберите рабочий интерфейс. Для штатных приложений используется вход ERPNext.</p>'+cards+'<a href="/">Администрирование SmartRestaurant</a><p>Единая авторизация SmartRestaurant ещё не подключена.</p></html>'
+
+class LoginCheck(BaseModel):
+    username: str = Field(min_length=1,max_length=254)
+    password: SecretStr
+
+@app.post("/api/auth/check")
+async def check_native_login(data: LoginCheck):
+    # Credential verification only; no application session is issued yet.
+    try:
+        async with httpx.AsyncClient(base_url=os.environ["ERPNEXT_URL"].rstrip("/"),timeout=20,follow_redirects=False) as client:
+            res=await client.post("/api/method/login",data={"usr":data.username,"pwd":data.password.get_secret_value()})
+            if res.status_code in (401,403):
+                raise HTTPException(401,"Invalid credentials or disabled account")
+            if res.status_code==429:
+                raise HTTPException(429,"Too many login attempts")
+            res.raise_for_status()
+            res=await client.get("/api/method/frappe.auth.get_logged_user")
+            res.raise_for_status()
+            user=res.json().get("message")
+            if not isinstance(user,str) or not user or user=="Guest":
+                raise HTTPException(401,"Native login not completed")
+            return {"authenticated":True,"user":user,"session_created":False}
+    except httpx.HTTPStatusError:
+        raise HTTPException(502,"Native authentication unavailable")
+    except httpx.RequestError:
+        raise HTTPException(502,"ERPNext connection failed")
