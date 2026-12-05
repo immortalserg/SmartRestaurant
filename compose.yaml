@@ -10,3 +10,8 @@ services:
       ERPNEXT_PASSWORD: ${ERPNEXT_PASSWORD:?Set ERPNEXT_PASSWORD in .env}
 
       SETUP_KEY: ${SETUP_KEY:-}
+    volumes:
+      - smartrestaurant_data:/data
+
+volumes:
+  smartrestaurant_data:
