@@ -3,7 +3,7 @@ import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 
-app = FastAPI(title="SmartRestaurant", version="0.1.12-dev")
+app = FastAPI(title="SmartRestaurant", version="0.1.13-dev")
 
 @app.get("/health")
 def health():
@@ -359,7 +359,11 @@ async def setup_pos(data: POSSetup, x_setup_key: str = Header(default="")):
                 res = await client.get(path("User", row["user"]))
                 res.raise_for_status()
                 if "URY Cashier" in {x["role"] for x in res.json()["data"].get("roles", [])}:
-                    users.append({"user":row["user"]})
+                    import json
+                    stage = "check cashier default POS"
+                    existing = await client.get("/api/resource/POS%20Profile%20User", params={"fields":json.dumps(["parent"]),"filters":json.dumps([["user","=",row["user"]],["default","=",1],["parenttype","=","POS Profile"]]),"parent":"POS Profile","limit_page_length":1})
+                    existing.raise_for_status()
+                    users.append({"user":row["user"],"default":int(not existing.json()["data"])})
             if not users:
                 raise HTTPException(409, "No assigned cashier")
             stage = "check POS profile"
@@ -372,7 +376,7 @@ async def setup_pos(data: POSSetup, x_setup_key: str = Header(default="")):
                 res = await client.put(path("Mode of Payment", method), json={"accounts": rows + [{"company":data.company,"default_account":selected}]})
                 res.raise_for_status()
             stage = "create POS profile"
-            res = await client.post("/api/resource/POS%20Profile", json={"name":data.name,"__newname":data.name,"company":data.company,"branch":restaurant["branch"],"restaurant":data.restaurant,"warehouse":data.warehouse,"currency":options["currency"],"selling_price_list":data.price_list,"write_off_account":defaults["write_off_account"],"write_off_cost_center":defaults["cost_center"],"write_off_limit":1,"payments":[{"mode_of_payment":m,"default":int(i==0),"allow_in_returns":1} for i,m in enumerate(data.payments)],"applicable_for_users":users})
+            res = await client.post("/api/resource/POS%20Profile", json={"name":data.name,"__newname":data.name,"company":data.company,"branch":restaurant["branch"],"restaurant":data.restaurant,"warehouse":data.warehouse,"currency":options["currency"],"selling_price_list":data.price_list,"write_off_account":defaults["write_off_account"],"write_off_cost_center":defaults["cost_center"],"cost_center":defaults["cost_center"],"write_off_limit":1,"payments":[{"mode_of_payment":m,"default":int(i==0),"allow_in_returns":1} for i,m in enumerate(data.payments)],"applicable_for_users":users})
             res.raise_for_status()
             return {"pos_profile":res.json()["data"]["name"],"users":users,"next":"Verify permissions and activate employee"}
     except httpx.HTTPStatusError as exc:
