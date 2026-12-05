@@ -3,7 +3,7 @@ import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 
-app = FastAPI(title="SmartRestaurant", version="0.1.31-dev")
+app = FastAPI(title="SmartRestaurant", version="0.1.32-dev")
 
 @app.get("/health")
 def health():
@@ -711,6 +711,28 @@ async def employee_readiness(employee: str,x_setup_key: str = Header(default="")
             check("Штатные назначения касс: "+branch,set(w["pos_profiles"]).issubset({p["name"] for p in u["pos_profiles"] if p["branch"]==branch}))
     if "URY Cashier" in roles:
         check("Основная касса ERPNext",sum(bool(p["default"]) for p in u["pos_profiles"])==1)
+    if employee!="Administrator":
+        preview=await employee_sync_preview(employee,x_setup_key)
+        check("Нет лишних штатных назначений",preview["in_sync"])
+        check("Один филиал для штатного URY",len(u["workplaces"])==1)
+        stage="read permission configuration"
+        try:
+            async with httpx.AsyncClient(base_url=os.environ["ERPNEXT_URL"].rstrip("/"),timeout=30) as client:
+                res=await client.post("/api/method/login",data={"usr":os.environ.get("ERPNEXT_USER","Administrator"),"pwd":os.environ["ERPNEXT_PASSWORD"]})
+                res.raise_for_status()
+                res=await client.get("/api/resource/User/"+quote(employee,safe=""))
+                res.raise_for_status()
+                user=res.json()["data"]
+                check("Нет профиля дополнительных ролей",not user.get("role_profile_name") and not user.get("role_profiles"))
+                check("Тип учётной записи System User",user.get("user_type")=="System User")
+                for role in sorted(roles):
+                    res=await client.get("/api/resource/Role/"+quote(role,safe=""))
+                    res.raise_for_status()
+                    check("Роль существует и не отключена: "+role,not res.json()["data"].get("disabled"))
+        except httpx.HTTPStatusError as exc:
+            raise HTTPException(502,{"stage":stage,"upstream_status":exc.response.status_code})
+        except httpx.RequestError:
+            raise HTTPException(502,{"stage":stage,"error":"ERPNext connection failed"})
     return {"checks":checks,"configuration_ready":all(x["ok"] for x in checks),"enabled":bool(u["enabled"]),"permissions_verified":False}
 
 @app.get("/api/setup/employee/sync-preview")
