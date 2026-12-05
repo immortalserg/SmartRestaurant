@@ -3,7 +3,7 @@ import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 
-app = FastAPI(title="SmartRestaurant", version="0.1.22-dev")
+app = FastAPI(title="SmartRestaurant", version="0.1.23-dev")
 
 @app.get("/health")
 def health():
@@ -626,7 +626,10 @@ from contextlib import closing
 def assignment_db():
     directory=os.environ.get("SMARTRESTAURANT_DATA","/data")
     os.makedirs(directory,exist_ok=True)
-    db=sqlite3.connect(os.path.join(directory,"assignments.sqlite3"),timeout=15)
+    try:
+        db=sqlite3.connect(os.path.join(directory,"assignments.sqlite3"),timeout=15)
+    except sqlite3.Error:
+        raise HTTPException(503,{"stage":"local assignment storage","error":"Cannot open SQLite database; check data volume permissions"})
     db.execute("CREATE TABLE IF NOT EXISTS assignments (employee TEXT PRIMARY KEY, payload TEXT NOT NULL)")
     return db
 
