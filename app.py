@@ -3,7 +3,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 
-app = FastAPI(title="SmartRestaurant", version="0.1.41-dev")
+app = FastAPI(title="SmartRestaurant", version="0.1.42-dev")
 
 @app.get("/health")
 def health():
@@ -1133,7 +1133,7 @@ async def catalog_overview(x_setup_key: str = Header(default="")):
 
 @app.get("/catalog",response_class=HTMLResponse)
 def catalog_page():
-    return """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SmartRestaurant — Каталог</title><style>body{font:16px system-ui;margin:30px;background:#f4f5f7;color:#18202a}main{background:white;padding:24px;border-radius:12px}table{border-collapse:collapse;width:100%}td,th{padding:10px;border-bottom:1px solid #ddd;text-align:left}button{padding:10px;margin:6px}</style><main><a href="/">Администрирование</a><h1>Каталог ERPNext</h1><p>Просмотр существующих записей. Редактирование и привязка к URY Menu будут добавлены после проверки.</p><form id="connect"><input id="key" type="password" placeholder="Ключ настройки" required><button>Загрузить</button></form><p id="status"></p><nav id="tabs"></nav><form id="newGroup" hidden><h2>Добавить категорию</h2><label>Название <input name="name" required maxlength="140"></label> <label>Родительская категория <select name="parent" required></select></label> <label><input name="is_group" type="checkbox"> Разрешить подкатегории</label><button>Сохранить</button><p id="groupStatus"></p></form><div id="rows" style="overflow:auto"></div></main><script>const key=document.getElementById('key'),status=document.getElementById('status'),tabs=document.getElementById('tabs'),rows=document.getElementById('rows');key.value=sessionStorage.getItem('srSetupKey')||'';const labels={'Item':'Товары и блюда','Item Group':'Категории','Item Price':'Цены','Price List':'Прайс-листы','UOM':'Единицы измерения'};const groupForm=document.getElementById('newGroup');function show(data,kind){groupForm.hidden=kind!=='Item Group';rows.replaceChildren();if(!data.length){rows.textContent='Нет записей';return}const t=document.createElement('table'),h=t.createTHead().insertRow(),fields=Object.keys(data[0]);for(const k of fields){const th=document.createElement('th');th.textContent=k;h.append(th)}const body=t.createTBody();for(const x of data){const tr=body.insertRow();for(const k of fields)tr.insertCell().textContent=x[k]??''}rows.append(t)}async function load(){status.textContent='Загрузка...';try{const r=await fetch('/api/setup/catalog',{headers:{'X-Setup-Key':encodeURIComponent(key.value)}}),d=await r.json();if(!r.ok)throw Error(JSON.stringify(d));tabs.replaceChildren();for(const [k,v] of Object.entries(labels)){const b=document.createElement('button');b.textContent=v+' ('+d[k].length+')';b.onclick=()=>show(d[k],k);tabs.append(b)}const parent=groupForm.elements.namedItem('parent');parent.replaceChildren();for(const g of d['Item Group'].filter(x=>x.is_group)){const o=document.createElement('option');o.value=g.name;o.textContent=g.name;parent.append(o)}show(d.Item,'Item');status.textContent='ERPNext подключён'}catch(e){status.textContent=e.message}}document.getElementById('connect').onsubmit=e=>{e.preventDefault();load()};groupForm.onsubmit=async e=>{e.preventDefault();const b=groupForm.querySelector('button'),s=document.getElementById('groupStatus'),d=Object.fromEntries(new FormData(groupForm));d.is_group=groupForm.elements.namedItem('is_group').checked;b.disabled=true;try{const r=await fetch('/api/setup/catalog/group',{method:'POST',headers:{'Content-Type':'application/json','X-Setup-Key':encodeURIComponent(key.value)},body:JSON.stringify(d)}),v=await r.json();if(!r.ok)throw Error(JSON.stringify(v));s.textContent='Категория создана: '+v.name;groupForm.elements.namedItem('name').value='';await load();tabs.children[1].click()}catch(e){s.textContent=e.message}finally{b.disabled=false}};if(key.value)load();</script></html>"""
+    return """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SmartRestaurant — Каталог</title><style>body{font:16px system-ui;margin:30px;background:#f4f5f7;color:#18202a}main{background:white;padding:24px;border-radius:12px}table{border-collapse:collapse;width:100%}td,th{padding:10px;border-bottom:1px solid #ddd;text-align:left}button{padding:10px;margin:6px}</style><main><a href="/">Администрирование</a><h1>Каталог ERPNext</h1><p>Управление каталогом ERPNext. Цены и привязка к URY Menu на следующем этапе.</p><form id="connect"><input id="key" type="password" placeholder="Ключ настройки" required><button>Загрузить</button></form><p id="status"></p><nav id="tabs"></nav><form id="newItem" hidden><h2>Добавить блюдо или ингредиент</h2><label>Код <input name="code" required maxlength="140"></label> <label>Название <input name="name" required maxlength="140"></label> <label>Категория <select name="group" required></select></label> <label>Единица <select name="uom" required></select></label> <label>Тип <select name="kind"><option value="dish">Готовое блюдо</option><option value="ingredient">Складской ингредиент</option><option value="stock_sale">Складской товар для продажи</option></select></label> <label>Описание <textarea name="description"></textarea></label><button>Сохранить</button><p id="itemStatus"></p></form><form id="newGroup" hidden><h2>Добавить категорию</h2><label>Название <input name="name" required maxlength="140"></label> <label>Родительская категория <select name="parent" required></select></label> <label><input name="is_group" type="checkbox"> Разрешить подкатегории</label><button>Сохранить</button><p id="groupStatus"></p></form><div id="rows" style="overflow:auto"></div></main><script>const key=document.getElementById('key'),status=document.getElementById('status'),tabs=document.getElementById('tabs'),rows=document.getElementById('rows');key.value=sessionStorage.getItem('srSetupKey')||'';const labels={'Item':'Товары и блюда','Item Group':'Категории','Item Price':'Цены','Price List':'Прайс-листы','UOM':'Единицы измерения'};const itemForm=document.getElementById('newItem'),groupForm=document.getElementById('newGroup');function show(data,kind){itemForm.hidden=kind!=='Item';groupForm.hidden=kind!=='Item Group';rows.replaceChildren();if(!data.length){rows.textContent='Нет записей';return}const t=document.createElement('table'),h=t.createTHead().insertRow(),fields=Object.keys(data[0]);for(const k of fields){const th=document.createElement('th');th.textContent=k;h.append(th)}const body=t.createTBody();for(const x of data){const tr=body.insertRow();for(const k of fields)tr.insertCell().textContent=x[k]??''}rows.append(t)}async function load(){status.textContent='Загрузка...';try{const r=await fetch('/api/setup/catalog',{headers:{'X-Setup-Key':encodeURIComponent(key.value)}}),d=await r.json();if(!r.ok)throw Error(JSON.stringify(d));tabs.replaceChildren();for(const [k,v] of Object.entries(labels)){const b=document.createElement('button');b.textContent=v+' ('+d[k].length+')';b.onclick=()=>show(d[k],k);tabs.append(b)}const parent=groupForm.elements.namedItem('parent');parent.replaceChildren();for(const g of d['Item Group'].filter(x=>x.is_group)){const o=document.createElement('option');o.value=g.name;o.textContent=g.name;parent.append(o)}for(const [field,values] of [['group',d['Item Group'].filter(x=>!x.is_group)],['uom',d.UOM]]){const select=itemForm.elements.namedItem(field);select.replaceChildren();for(const v of values){const o=document.createElement('option');o.value=v.name;o.textContent=v.name;select.append(o)}}show(d.Item,'Item');status.textContent='ERPNext подключён'}catch(e){status.textContent=e.message}}document.getElementById('connect').onsubmit=e=>{e.preventDefault();load()};itemForm.onsubmit=async e=>{e.preventDefault();const b=itemForm.querySelector('button'),s=document.getElementById('itemStatus');b.disabled=true;try{const r=await fetch('/api/setup/catalog/item',{method:'POST',headers:{'Content-Type':'application/json','X-Setup-Key':encodeURIComponent(key.value)},body:JSON.stringify(Object.fromEntries(new FormData(itemForm)))}),d=await r.json();if(!r.ok)throw Error(JSON.stringify(d));s.textContent='Создано: '+d.name;itemForm.reset();await load()}catch(e){s.textContent=e.message}finally{b.disabled=false}};groupForm.onsubmit=async e=>{e.preventDefault();const b=groupForm.querySelector('button'),s=document.getElementById('groupStatus'),d=Object.fromEntries(new FormData(groupForm));d.is_group=groupForm.elements.namedItem('is_group').checked;b.disabled=true;try{const r=await fetch('/api/setup/catalog/group',{method:'POST',headers:{'Content-Type':'application/json','X-Setup-Key':encodeURIComponent(key.value)},body:JSON.stringify(d)}),v=await r.json();if(!r.ok)throw Error(JSON.stringify(v));s.textContent='Категория создана: '+v.name;groupForm.elements.namedItem('name').value='';await load();tabs.children[1].click()}catch(e){s.textContent=e.message}finally{b.disabled=false}};if(key.value)load();</script></html>"""
 
 class CatalogGroupInput(BaseModel):
     name: str = Field(min_length=1,max_length=140)
@@ -1166,6 +1166,51 @@ async def create_catalog_group(data: CatalogGroupInput,x_setup_key: str = Header
                 res.raise_for_status()
             stage="create category"
             res=await client.post("/api/resource/Item%20Group",json={"item_group_name":name,"parent_item_group":data.parent,"is_group":int(data.is_group)})
+            res.raise_for_status()
+            return {"name":res.json()["data"]["name"],"saved":True}
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(502,{"stage":stage,"upstream_status":exc.response.status_code})
+    except httpx.RequestError:
+        raise HTTPException(502,{"stage":stage,"error":"ERPNext unavailable"})
+
+class CatalogItemInput(BaseModel):
+    code: str = Field(min_length=1,max_length=140)
+    name: str = Field(min_length=1,max_length=140)
+    group: str
+    uom: str
+    kind: Literal["dish","ingredient","stock_sale"]
+    description: str = Field(default="",max_length=4000)
+
+@app.post("/api/setup/catalog/item")
+async def create_catalog_item(data: CatalogItemInput,x_setup_key: str = Header(default="")):
+    key=os.environ.get("SETUP_KEY","")
+    if not key or not setup_key_matches(key,x_setup_key):
+        raise HTTPException(403,"Invalid setup key")
+    from html import escape
+    code,name=data.code.strip(),data.name.strip()
+    if not code or not name:
+        raise HTTPException(400,"Code and name required")
+    stage="login"
+    try:
+        async with httpx.AsyncClient(base_url=os.environ["ERPNEXT_URL"].rstrip("/"),timeout=30) as client:
+            res=await client.post("/api/method/login",data={"usr":os.environ.get("ERPNEXT_USER","Administrator"),"pwd":os.environ["ERPNEXT_PASSWORD"]})
+            res.raise_for_status()
+            stage="validate category"
+            res=await client.get("/api/resource/Item%20Group/"+quote(data.group,safe=""))
+            res.raise_for_status()
+            if res.json()["data"].get("is_group"):
+                raise HTTPException(400,"Select a leaf category")
+            stage="validate UOM"
+            res=await client.get("/api/resource/UOM/"+quote(data.uom,safe=""))
+            res.raise_for_status()
+            stage="check item code"
+            res=await client.get("/api/resource/Item/"+quote(code,safe=""))
+            if res.is_success:
+                raise HTTPException(409,"Item code already exists")
+            if res.status_code!=404:
+                res.raise_for_status()
+            stage="create item"
+            res=await client.post("/api/resource/Item",json={"item_code":code,"item_name":name,"item_group":data.group,"stock_uom":data.uom,"is_stock_item":int(data.kind!="dish"),"is_sales_item":int(data.kind!="ingredient"),"is_purchase_item":int(data.kind!="dish"),"description":escape(data.description)})
             res.raise_for_status()
             return {"name":res.json()["data"]["name"],"saved":True}
     except httpx.HTTPStatusError as exc:
