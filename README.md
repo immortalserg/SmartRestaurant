@@ -40,3 +40,7 @@ SmartRestaurant is an optional frontend, not a replacement for URY or ERPNext. N
 - Link ingredient-changing options to stock items and quantities where applicable; calculate recipe deltas, cost and allergen information. Exclusion is not a guarantee against cross-contact.
 - Investigate native URY modifier support and ERPNext transaction representation before implementing writes. Prefer native supported records and workflows; do not silently discard modifiers in original URY POS or kitchen interfaces. If native interoperability is incomplete, explicitly expose the limitation and block unsupported order flows rather than lose selections.
 - Use item variants for independently stocked or priced variants where appropriate, not for every possible combination of ingredient modifiers.
+
+## Localization and canonical identifiers
+
+Preserve original ERPNext/URY identifiers and English canonical names without renaming native records. SmartRestaurant displays localized labels according to the user's selected language, using mappings keyed by canonical identifiers (including UOM, roles and system labels). API requests and stored references always use original identifiers. Missing translations fall back to the original label. User-authored dish and menu translations are separate from canonical identifiers. UOM allowlists store original ERPNext names, never translated labels.
