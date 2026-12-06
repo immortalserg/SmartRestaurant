@@ -3,7 +3,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 
-app = FastAPI(title="SmartRestaurant", version="0.1.63-dev")
+app = FastAPI(title="SmartRestaurant", version="0.1.64-dev")
 
 @app.get("/health")
 def health():
@@ -2002,10 +2002,11 @@ async def test_translation(data: TranslationTest,x_setup_key: str=Header(default
 
 @app.get("/translation",response_class=HTMLResponse)
 def translation_page():
-    return """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Локализация</title><style>body{font:16px system-ui;max-width:760px;margin:24px auto;padding:16px}label{display:block;margin:12px 0}input,button{font:inherit;padding:10px}input:not([type=checkbox]){width:95%}pre{white-space:pre-wrap}</style><a href="/">Администрирование</a><h1>LibreTranslate</h1><label>Ключ настройки<input id="key" type="password"></label><label>URL<input id="url"></label><label>Исходный язык<input id="source"></label><label>Целевые языки через запятую<input id="targets"></label><label><input id="auto" type="checkbox"> Автоматический перевод каталога</label><button id="save">Сохранить и проверить подключение</button> <button id="languages">Доступные языки</button><h2>Переводы каталога</h2><button id="queue">Перевести весь каталог</button><button id="progress">Состояние переводов</button><h2>Проверка перевода</h2><input id="sample" value="Red Onion"><button id="test">Перевести</button><pre id="result"></pre><script>
+    return """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Локализация</title><style>body{font:16px system-ui;max-width:760px;margin:24px auto;padding:16px}label{display:block;margin:12px 0}input,button{font:inherit;padding:10px}input:not([type=checkbox]){width:95%}pre{white-space:pre-wrap}</style><a href="/">Администрирование</a><h1>LibreTranslate</h1><label>Ключ настройки<input id="key" type="password"></label><label>URL<input id="url"></label><label>Исходный язык<input id="source"></label><label>Целевые языки через запятую<input id="targets"></label><label><input id="auto" type="checkbox"> Автоматический перевод каталога</label><button id="save">Сохранить и проверить подключение</button> <button id="languages">Доступные языки</button><h2>Переводы каталога</h2><button id="queue">Перевести весь каталог</button><button id="progress">Обновить</button><p id="counts"></p><input id="filter" placeholder="Поиск по коду или тексту"><div style="overflow:auto"><table style="width:100%;border-collapse:collapse"><thead><tr><th>Код / поле</th><th>Язык</th><th>Оригинал</th><th>Перевод</th><th>Статус</th><th></th></tr></thead><tbody id="translationRows"></tbody></table></div><dialog id="editTranslation"><h3 id="editTitle"></h3><textarea id="editText" rows="5" style="width:90%"></textarea><p><button id="editSave">Сохранить</button><button id="editCancel">Отмена</button></p><p id="editError"></p></dialog><h2>Проверка перевода</h2><input id="sample" value="Red Onion"><button id="test">Перевести</button><pre id="result"></pre><script>
 const e=id=>document.getElementById(id);e('key').value=sessionStorage.getItem('srSetupKey')||'';async function api(path,body){const r=await fetch('/api/setup/translation'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-Setup-Key':encodeURIComponent(e('key').value)},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:JSON.stringify(d.detail));return d}
 async function run(fn){try{e('result').textContent='Загрузка...';e('result').textContent=JSON.stringify(await fn(),null,2)}catch(err){e('result').textContent=err.message}}
-async function load(){try{const d=await api('');e('url').value=d.url;e('source').value=d.source;e('targets').value=d.targets.join(',');e('auto').checked=d.automatic}catch(err){e('result').textContent=err.message}}e('key').onchange=load;e('save').onclick=()=>run(()=>api('',{url:e('url').value,source:e('source').value.trim(),targets:e('targets').value.split(',').map(x=>x.trim()).filter(Boolean),automatic:e('auto').checked}));e('languages').onclick=()=>run(()=>api('/languages'));e('test').onclick=()=>run(()=>api('/test',{text:e('sample').value}));e('queue').onclick=()=>run(()=>api('/catalog',{}));e('progress').onclick=()=>run(()=>api('/catalog'));load();
+async function load(){try{const d=await api('');e('url').value=d.url;e('source').value=d.source;e('targets').value=d.targets.join(',');e('auto').checked=d.automatic}catch(err){e('result').textContent=err.message}}e('key').onchange=load;e('save').onclick=()=>run(()=>api('',{url:e('url').value,source:e('source').value.trim(),targets:e('targets').value.split(',').map(x=>x.trim()).filter(Boolean),automatic:e('auto').checked}));e('languages').onclick=()=>run(()=>api('/languages'));e('test').onclick=()=>run(()=>api('/test',{text:e('sample').value}));e('queue').onclick=()=>run(()=>api('/catalog',{}));let rows=[],editing=null,busy=false;function renderTranslations(){const q=e('filter').value.toLowerCase();e('translationRows').replaceChildren();const counts={};for(const x of rows){counts[x.status]=(counts[x.status]||0)+1;if(![x.item,x.original,x.translation||'',x.locale].join(' ').toLowerCase().includes(q))continue;const tr=document.createElement('tr');for(const v of [x.item+' / '+(x.field==='item_name'?'Название':'Описание'),x.locale,x.original,x.translation||'—',({ready:'Готово',pending:'Ожидает',failed:'Ошибка',manual:'Вручную',review:'Проверить'})[x.status]||x.status]){const td=tr.insertCell();td.textContent=v;td.style.padding='8px';td.style.borderBottom='1px solid #ddd'}const b=document.createElement('button');b.textContent='✎';b.onclick=()=>{editing=x;e('editTitle').textContent=x.item+' — '+x.locale+' — '+x.original;e('editText').value=x.translation||'';e('editError').textContent='';e('editTranslation').showModal()};tr.insertCell().append(b);e('translationRows').append(tr)}e('counts').textContent='Всего: '+rows.length+' | Готово: '+(counts.ready||0)+' | Вручную: '+(counts.manual||0)+' | Ожидают: '+(counts.pending||0)+' | Ошибки: '+(counts.failed||0)+' | Проверить: '+(counts.review||0)}
+async function refreshTranslations(){if(busy)return;busy=true;try{rows=await api('/catalog');renderTranslations()}catch(err){e('counts').textContent=err.message}finally{busy=false}}e('progress').onclick=refreshTranslations;e('filter').oninput=renderTranslations;e('editCancel').onclick=()=>e('editTranslation').close();e('editSave').onclick=async()=>{try{await api('/edit',{item:editing.item,field:editing.field,locale:editing.locale,original:editing.original,translation:e('editText').value});e('editTranslation').close();refreshTranslations()}catch(err){e('editError').textContent=err.message}};load();refreshTranslations();setInterval(refreshTranslations,5000);
 </script></html>"""
 
 def translation_table(db):
@@ -2038,10 +2039,11 @@ async def reconcile_translations(force=False):
                 for field,original in (("item_name",item.get("item_name") or ""),("description","".join(parser.parts).strip())):
                     for locale in set(settings.targets)-{settings.source}:
                         if not original:
-                            db.execute("DELETE FROM sr_translations WHERE item=? AND field=? AND locale=?",(item["name"],field,locale))
+                            db.execute("DELETE FROM sr_translations WHERE item=? AND field=? AND locale=? AND status NOT IN ('manual','review')",(item["name"],field,locale))
+                            db.execute("UPDATE sr_translations SET original='',status='review' WHERE item=? AND field=? AND locale=? AND status IN ('manual','review')",(item["name"],field,locale))
                             continue
                         cur=db.execute("""INSERT INTO sr_translations(item,field,locale,source_lang,original) VALUES(?,?,?,?,?)
-                        ON CONFLICT(item,field,locale) DO UPDATE SET source_lang=excluded.source_lang,original=excluded.original,translated=NULL,status='pending',attempts=0,retry_at=0
+                        ON CONFLICT(item,field,locale) DO UPDATE SET source_lang=excluded.source_lang,original=excluded.original,translated=CASE WHEN status IN ('manual','review') THEN translated ELSE NULL END,status=CASE WHEN status IN ('manual','review') THEN 'review' ELSE 'pending' END,attempts=0,retry_at=0
                         WHERE original!=excluded.original OR source_lang!=excluded.source_lang""",(item["name"],field,locale,settings.source,original))
                         count+=cur.rowcount
     return count
@@ -2057,21 +2059,26 @@ async def process_translation_jobs():
             if locale not in settings.targets or source!=settings.source:
                 continue
             try:
-                payload={"q":original,"source":source,"target":locale,"format":"text"}
-                if os.environ.get("LIBRETRANSLATE_API_KEY"):
-                    payload["api_key"]=os.environ["LIBRETRANSLATE_API_KEY"]
-                res=await client.post(settings.url.rstrip("/")+"/translate",json=payload)
-                res.raise_for_status()
-                translated=res.json()["translatedText"]
-                if not isinstance(translated,str):
-                    raise ValueError()
+                with closing(assignment_db()) as db:
+                    cached=db.execute("SELECT translated FROM sr_translations WHERE source_lang=? AND locale=? AND original=? AND status='ready' AND translated IS NOT NULL LIMIT 1",(source,locale,original)).fetchone()
+                if cached:
+                    translated=cached[0]
+                else:
+                    payload={"q":original,"source":source,"target":locale,"format":"text"}
+                    if os.environ.get("LIBRETRANSLATE_API_KEY"):
+                        payload["api_key"]=os.environ["LIBRETRANSLATE_API_KEY"]
+                    res=await client.post(settings.url.rstrip("/")+"/translate",json=payload)
+                    res.raise_for_status()
+                    translated=res.json()["translatedText"]
+                    if not isinstance(translated,str):
+                        raise ValueError()
                 status="ready"
             except (httpx.HTTPError,ValueError,KeyError):
                 translated=None
                 status="failed"
             with closing(assignment_db()) as db:
                 with db:
-                    db.execute("UPDATE sr_translations SET translated=?,status=?,attempts=?,retry_at=? WHERE item=? AND field=? AND locale=? AND source_lang=? AND original=?",(translated,status,attempts+1,time.time()+min(3600,30*2**min(attempts,7)) if status=="failed" else 0,item,field,locale,source,original))
+                    db.execute("UPDATE sr_translations SET translated=?,status=?,attempts=?,retry_at=? WHERE item=? AND field=? AND locale=? AND source_lang=? AND original=? AND status IN ('pending','failed')",(translated,status,attempts+1,time.time()+min(3600,30*2**min(attempts,7)) if status=="failed" else 0,item,field,locale,source,original))
             if status=="failed":
                 break
 
@@ -2113,3 +2120,23 @@ def catalog_translation_status(x_setup_key: str=Header(default="")):
         translation_table(db)
         rows=db.execute("SELECT item,field,locale,original,translated,status FROM sr_translations ORDER BY item,field,locale").fetchall()
     return [{"item":r[0],"field":r[1],"locale":r[2],"original":r[3],"translation":r[4],"status":r[5]} for r in rows]
+
+class ManualTranslation(BaseModel):
+    item: str
+    field: Literal["item_name","description"]
+    locale: str
+    original: str
+    translation: str = Field(min_length=1,max_length=15000)
+
+@app.post("/api/setup/translation/edit")
+def edit_translation(data: ManualTranslation,x_setup_key: str=Header(default="")):
+    get_item_code_settings(x_setup_key)
+    if not data.translation.strip():
+        raise HTTPException(400,"Translation required")
+    with closing(assignment_db()) as db:
+        with db:
+            translation_table(db)
+            cur=db.execute("UPDATE sr_translations SET translated=?,status='manual',attempts=0,retry_at=0 WHERE item=? AND field=? AND locale=? AND original=?",(data.translation.strip(),data.item,data.field,data.locale,data.original))
+            if not cur.rowcount:
+                raise HTTPException(409,"Source changed; refresh translations")
+    return {"saved":True}
