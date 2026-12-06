@@ -3,7 +3,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 
-app = FastAPI(title="SmartRestaurant", version="0.1.79-dev")
+app = FastAPI(title="SmartRestaurant", version="0.1.80-dev")
 
 @app.get("/health")
 def health():
@@ -1859,51 +1859,60 @@ async def pos_menu(request: Request, response: Response, profile: str = "", room
             room=room or selected["rooms"][0]
             if room not in selected["rooms"]:
                 raise HTTPException(403,"Room not assigned")
-            restaurant=await doc("URY Restaurant",selected["restaurant"])
-            if restaurant.get("branch")!=selected["branch"]:
-                raise HTTPException(409,"Restaurant branch mismatch")
-            if restaurant.get("order_type_wise_menu"):
-                raise HTTPException(409,"Order-type menus not supported in preview")
-            name=restaurant.get("active_menu")
-            if restaurant.get("room_wise_menu"):
-                name=next((x.get("menu") for x in restaurant.get("menu_for_room",[]) if x.get("room")==room),None)
-            if not name:
-                raise HTTPException(409,"No active menu assigned")
-            menu=await doc("URY Menu",name)
-            if not menu.get("enabled") or menu.get("branch")!=selected["branch"]:
-                raise HTTPException(409,"Menu unavailable")
-            import json
-            with closing(assignment_db()) as db:
-                recipe_table(db)
-                recipes={code:json.loads(payload) for code,payload in db.execute("SELECT item,payload FROM sr_recipes")}
-                translation_table(db)
-                translations={}
-                for code,locale,original,translated in db.execute("SELECT item,locale,original,translated FROM sr_translations WHERE field='item_name' AND status IN ('ready','manual') AND translated IS NOT NULL"):
-                    translations.setdefault(code,{})[locale]=(original,translated)
-            def labels(code,name):
-                return {locale:value for locale,(original,value) in translations.get(code,{}).items() if original==name}
-            ingredients={x["name"]:x for x in await menu_list(client,"Item",["name","item_name","disabled","is_stock_item"])} if recipes else {}
-            items=[]
-            for row in menu.get("items",[]):
-                if row.get("disabled"):
-                    continue
-                item=await doc("Item",row["item"])
-                if item.get("disabled") or not item.get("is_sales_item"):
-                    continue
-                modifiers=[]
-                unavailable=False
-                for ing in recipes.get(item["name"],[]):
-                    mode=ing.get("mode") or ("required" if ing.get("required",True) else "removable")
-                    source=ingredients.get(ing["item"])
-                    if not source or source.get("disabled") or not source.get("is_stock_item"):
-                        if mode=="required":
-                            unavailable=True
-                        continue
-                    modifiers.append({"code":ing["item"],"name":source["item_name"],"labels":labels(ing["item"],source["item_name"]),"mode":mode,"extra_price":ing.get("extra_price",0)})
-                items.append({"code":item["name"],"name":item["item_name"],"labels":labels(item["name"],item["item_name"]),"group":item["item_group"],"rate":row["rate"],"image":item.get("image") or "","modifiers":modifiers,"unavailable":unavailable})
-            return {"profiles":options,"profile":selected["name"],"room":room,"menu":name,"currency":selected["currency"],"items":items}
+            result=await shared_pos_menu(client,selected,room)
+            return {**result,"profiles":options,"profile":selected["name"]}
     except httpx.HTTPError:
         raise HTTPException(502,"Unable to load native POS menu")
+
+
+async def shared_pos_menu(client,selected,room):
+    async def doc(dt,name):
+        r=await client.get("/api/resource/"+quote(dt,safe="")+"/"+quote(name,safe=""))
+        r.raise_for_status()
+        return r.json()["data"]
+    restaurant=await doc("URY Restaurant",selected["restaurant"])
+    if restaurant.get("branch")!=selected["branch"]:
+        raise HTTPException(409,"Restaurant branch mismatch")
+    if restaurant.get("order_type_wise_menu"):
+        raise HTTPException(409,"Order-type menus not supported in preview")
+    name=restaurant.get("active_menu")
+    if restaurant.get("room_wise_menu"):
+        name=next((x.get("menu") for x in restaurant.get("menu_for_room",[]) if x.get("room")==room),None)
+    if not name:
+        raise HTTPException(409,"No active menu assigned")
+    menu=await doc("URY Menu",name)
+    if not menu.get("enabled") or menu.get("branch")!=selected["branch"]:
+        raise HTTPException(409,"Menu unavailable")
+    import json
+    with closing(assignment_db()) as db:
+        recipe_table(db)
+        recipes={code:json.loads(payload) for code,payload in db.execute("SELECT item,payload FROM sr_recipes")}
+        translation_table(db)
+        translations={}
+        for code,locale,original,translated in db.execute("SELECT item,locale,original,translated FROM sr_translations WHERE field='item_name' AND status IN ('ready','manual') AND translated IS NOT NULL"):
+            translations.setdefault(code,{})[locale]=(original,translated)
+    def labels(code,name):
+        return {locale:value for locale,(original,value) in translations.get(code,{}).items() if original==name}
+    ingredients={x["name"]:x for x in await menu_list(client,"Item",["name","item_name","disabled","is_stock_item"])} if recipes else {}
+    items=[]
+    for row in menu.get("items",[]):
+        if row.get("disabled"):
+            continue
+        item=await doc("Item",row["item"])
+        if item.get("disabled") or not item.get("is_sales_item"):
+            continue
+        modifiers=[]
+        unavailable=False
+        for ing in recipes.get(item["name"],[]):
+            mode=ing.get("mode") or ("required" if ing.get("required",True) else "removable")
+            source=ingredients.get(ing["item"])
+            if not source or source.get("disabled") or not source.get("is_stock_item"):
+                if mode=="required":
+                    unavailable=True
+                continue
+            modifiers.append({"code":ing["item"],"name":source["item_name"],"labels":labels(ing["item"],source["item_name"]),"mode":mode,"extra_price":ing.get("extra_price",0)})
+        items.append({"code":item["name"],"name":item["item_name"],"labels":labels(item["name"],item["item_name"]),"group":item["item_group"],"rate":row["rate"],"image":item.get("image") or "","modifiers":modifiers,"unavailable":unavailable})
+    return {"room":room,"menu":name,"currency":selected["currency"],"items":items}
 
 @app.get("/pos",response_class=HTMLResponse)
 def pos_page():
@@ -2477,3 +2486,104 @@ async def activate_recipe_drafts(data: ActivateRecipesInput,x_setup_key: str=Hea
                 row["error"]=str(exc)
         db.commit()
     return {"activated":activated,"rows":results}
+
+
+class CustomerTerminalInput(BaseModel):
+    name: str = Field(min_length=1,max_length=80)
+    profile: str
+    room: str
+
+def terminal_table(db):
+    db.execute("CREATE TABLE IF NOT EXISTS sr_customer_terminals (name TEXT PRIMARY KEY, profile TEXT NOT NULL, room TEXT NOT NULL, token_hash TEXT NOT NULL)")
+
+@app.get("/api/setup/customer-terminals")
+async def customer_terminals(x_setup_key: str=Header(default="")):
+    get_item_code_settings(x_setup_key)
+    async with httpx.AsyncClient(base_url=os.environ["ERPNEXT_URL"].rstrip("/"),timeout=40) as client:
+        await menu_login(client)
+        profiles=await menu_list(client,"POS Profile",["name","branch","restaurant","currency"])
+        rooms=await menu_list(client,"URY Room",["name","branch"])
+    with closing(assignment_db()) as db:
+        terminal_table(db)
+        terminals=[dict(name=n,profile=p,room=r) for n,p,r in db.execute("SELECT name,profile,room FROM sr_customer_terminals")]
+    return {"profiles":profiles,"rooms":rooms,"terminals":terminals}
+
+@app.post("/api/setup/customer-terminals")
+async def create_customer_terminal(data: CustomerTerminalInput,x_setup_key: str=Header(default="")):
+    import hashlib
+    options=await customer_terminals(x_setup_key)
+    profile=next((p for p in options["profiles"] if p["name"]==data.profile),None)
+    if not profile or not any(r["name"]==data.room and r["branch"]==profile["branch"] for r in options["rooms"]):
+        raise HTTPException(400,"Invalid terminal workplace")
+    token=secrets.token_urlsafe(32)
+    with closing(assignment_db()) as db:
+        terminal_table(db)
+        db.execute("INSERT OR REPLACE INTO sr_customer_terminals VALUES (?,?,?,?)",(data.name,data.profile,data.room,hashlib.sha256(token.encode()).hexdigest()))
+        db.commit()
+    return {"username":data.name,"password":token,"url":"/self-service"}
+
+@app.delete("/api/setup/customer-terminals")
+def revoke_customer_terminal(name: str,x_setup_key: str=Header(default="")):
+    get_item_code_settings(x_setup_key)
+    with closing(assignment_db()) as db:
+        terminal_table(db)
+        db.execute("DELETE FROM sr_customer_terminals WHERE name=?",(name,))
+        db.commit()
+    return {"revoked":True}
+
+def customer_identity(request: Request):
+    import base64,hashlib
+    try:
+        scheme,encoded=request.headers.get("authorization","").split(" ",1)
+        if scheme.lower()!="basic": raise ValueError()
+        name,token=base64.b64decode(encoded,validate=True).decode("utf-8").split(":",1)
+        with closing(assignment_db()) as db:
+            terminal_table(db)
+            row=db.execute("SELECT profile,room,token_hash FROM sr_customer_terminals WHERE name=?",(name,)).fetchone()
+        if row and secrets.compare_digest(row[2],hashlib.sha256(token.encode()).hexdigest()):
+            return row[0],row[1]
+    except (ValueError,UnicodeError):
+        pass
+    raise HTTPException(401,"Terminal authentication required",headers={"WWW-Authenticate":'Basic realm="SmartRestaurant Customer", charset="UTF-8"'})
+
+@app.get("/api/customer/menu")
+async def customer_menu(request: Request,response: Response):
+    profile,room=customer_identity(request)
+    response.headers["Cache-Control"]="no-store"
+    try:
+        async with httpx.AsyncClient(base_url=os.environ["ERPNEXT_URL"].rstrip("/"),timeout=40) as client:
+            await menu_login(client)
+            p=await client.get("/api/resource/POS%20Profile/"+quote(profile,safe=""))
+            p.raise_for_status()
+            selected=p.json()["data"]
+            r=await client.get("/api/resource/URY%20Room/"+quote(room,safe=""))
+            r.raise_for_status()
+            if selected.get("disabled") or r.json()["data"].get("branch")!=selected.get("branch"):
+                raise HTTPException(403,"Terminal workplace unavailable")
+            result=await shared_pos_menu(client,selected,room)
+            for item in result["items"]:
+                item["modifiers"]=[m for m in item["modifiers"] if m["mode"]!="required"]
+            return result
+    except httpx.HTTPError:
+        raise HTTPException(502,"Unable to load customer menu")
+
+@app.get("/self-service",response_class=HTMLResponse)
+def customer_page(request: Request):
+    customer_identity(request)
+    page=pos_page()
+    page=page.replace('<a id="office" href="/employee">Кабинет</a><select id="profile"></select><select id="room"></select><button id="refresh">Обновить</button>','<span id="office" hidden></span><select id="profile" hidden></select><select id="room" hidden></select><button id="refresh" hidden></button>')
+    page=page.replace('SmartRestaurant POS','SmartRestaurant')
+    page=page.replace("'/api/pos/menu?'","'/api/customer/menu?'")
+    page=page.replace("options('profile',d.profiles.map(x=>({value:x.name})),d.profile);options('room',d.profiles.find(x=>x.name===d.profile).rooms.map(x=>({value:x})),d.room);","")
+    page=page.replace("location.replace(new URLSearchParams(location.search).get('kiosk')==='1'?'/kiosk/pos':'/login');return","throw Error('Terminal authentication required')")
+    page=page.replace("</style>","#items button{min-height:180px;font-size:18px}#items img{height:140px}#items{grid-template-columns:repeat(auto-fill,minmax(180px,1fr))}</style>")
+    return HTMLResponse(page,headers={"Cache-Control":"no-store"})
+
+@app.get("/customer-terminals",response_class=HTMLResponse)
+def customer_terminal_page():
+    return """<!doctype html><meta charset="utf-8"><title>Customer terminals</title><h2>Терминалы клиентов</h2><p><input id="key" type="password" placeholder="Ключ настройки"><button onclick="load()">Загрузить</button></p><input id="name" placeholder="Имя терминала"><select id="profile"></select><select id="room"></select><button onclick="create()">Создать / заменить пароль</button><pre id="result"></pre><div id="list"></div><script>
+const e=id=>document.getElementById(id);let data;e('key').value=sessionStorage.getItem('srSetupKey')||'';async function api(method='GET',body=null,query=''){const r=await fetch('/api/setup/customer-terminals'+query,{method,headers:{'Content-Type':'application/json','X-Setup-Key':encodeURIComponent(e('key').value)},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw Error(JSON.stringify(d));return d}
+function rooms(){const p=data.profiles.find(x=>x.name===e('profile').value);e('room').replaceChildren(...data.rooms.filter(x=>x.branch===p?.branch).map(x=>new Option(x.name,x.name)))}
+async function load(){try{data=await api();e('profile').replaceChildren(...data.profiles.map(x=>new Option(x.name,x.name)));rooms();e('list').replaceChildren();for(const t of data.terminals){const p=document.createElement('p');p.textContent=t.name+' — '+t.profile+' / '+t.room+' ';const b=document.createElement('button');b.textContent='Отозвать';b.onclick=async()=>{if(confirm('Отозвать доступ?')){await api('DELETE',null,'?name='+encodeURIComponent(t.name));load()}};p.append(b);e('list').append(p)}}catch(x){e('result').textContent=x.message}}
+e('profile').onchange=rooms;async function create(){try{if(data.terminals.some(t=>t.name===e('name').value)&&!confirm('Заменить пароль?'))return;const d=await api('POST',{name:e('name').value,profile:e('profile').value,room:e('room').value});e('result').textContent=JSON.stringify(d,null,2);load()}catch(x){e('result').textContent=x.message}}load();
+</script>"""
