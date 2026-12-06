@@ -3,7 +3,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 
-app = FastAPI(title="SmartRestaurant", version="0.1.54-dev")
+app = FastAPI(title="SmartRestaurant", version="0.1.55-dev")
 
 @app.get("/health")
 def health():
@@ -1750,7 +1750,26 @@ async def catalog_photo_save(data: CatalogPhotoInput,x_setup_key: str = Header(d
             stage="set item image"
             r=await client.put(path,json={"image":image})
             r.raise_for_status()
-            return {"saved":True,"image":image}
+            stage="save external photo"
+            folder=photo_folder(data.code)
+            try:
+                folder.mkdir(parents=True,exist_ok=True)
+                if data.remove:
+                    (folder/"current").unlink(missing_ok=True)
+                else:
+                    import tempfile
+                    target=folder/filename
+                    with tempfile.NamedTemporaryFile(dir=folder,delete=False) as tmp:
+                        tmp.write(raw)
+                        temporary=tmp.name
+                    os.replace(temporary,target)
+                    with tempfile.NamedTemporaryFile(dir=folder,mode="w",delete=False) as tmp:
+                        tmp.write(filename)
+                        temporary=tmp.name
+                    os.replace(temporary,folder/"current")
+                return {"saved":True,"image":image,"local_photo":not data.remove}
+            except OSError:
+                raise HTTPException(503,{"stage":stage,"error":"ERPNext updated but external photo storage failed; check directory permissions and retry"})
     except httpx.HTTPStatusError as exc:
         raise HTTPException(502,{"stage":stage,"upstream_status":exc.response.status_code})
     except httpx.RequestError:
@@ -1759,6 +1778,17 @@ async def catalog_photo_save(data: CatalogPhotoInput,x_setup_key: str = Header(d
 @app.get("/images/{code:path}")
 @app.get("/api/catalog/photo")
 async def catalog_photo(code: str):
+    from pathlib import Path
+    from fastapi.responses import FileResponse
+    folder=photo_folder(code)
+    try:
+        filename=(folder/"current").read_text().strip()
+        if Path(filename).name==filename and filename.endswith((".jpg",".png",".webp")):
+            target=folder/filename
+            if target.is_file():
+                return FileResponse(target,media_type={".jpg":"image/jpeg",".png":"image/png",".webp":"image/webp"}[target.suffix],headers={"Cache-Control":"no-cache","X-Content-Type-Options":"nosniff"})
+    except OSError:
+        pass
     # Only public ERPNext item images; never proxy arbitrary URLs or private files.
     from urllib.parse import urlsplit,unquote
     try:
@@ -1785,3 +1815,12 @@ async def catalog_photo(code: str):
             return Response(content=bytes(chunks),media_type=mime,headers={"Cache-Control":"no-cache","X-Content-Type-Options":"nosniff"})
     except httpx.HTTPError:
         raise HTTPException(404,"Photo unavailable")
+
+def photo_folder(code):
+    from pathlib import Path
+    from hashlib import sha256
+    import re
+    safe=re.sub(r"[^A-Za-z0-9._-]","_",code).strip(".")
+    if safe!=code or not safe or len(safe)>100:
+        safe=safe[:80]+"-"+sha256(code.encode()).hexdigest()[:12]
+    return Path(os.environ.get("SMARTRESTAURANT_PHOTOS","/data/photos"))/safe
