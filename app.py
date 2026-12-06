@@ -3,7 +3,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 
-app = FastAPI(title="SmartRestaurant", version="0.1.69-dev")
+app = FastAPI(title="SmartRestaurant", version="0.1.70-dev")
 
 @app.get("/health")
 def health():
@@ -1783,10 +1783,17 @@ async def catalog_photo_save(data: CatalogPhotoInput,x_setup_key: str = Header(d
 @app.get("/images/{code:path}")
 @app.get("/api/catalog/photo")
 async def catalog_photo(code: str):
+    import asyncio
+    if not hasattr(app.state,"photo_limit"):
+        app.state.photo_limit=asyncio.Semaphore(3)
+    async with app.state.photo_limit:
+        return await read_catalog_photo(code)
+
+async def read_catalog_photo(code: str):
     # Only public ERPNext item images; never proxy arbitrary URLs or private files.
     from urllib.parse import urlsplit,unquote
     try:
-        async with httpx.AsyncClient(base_url=os.environ["ERPNEXT_URL"].rstrip("/"),timeout=15) as client:
+        async with httpx.AsyncClient(base_url=os.environ["ERPNEXT_URL"].rstrip("/"),timeout=45) as client:
             await menu_login(client)
             r=await client.get("/api/resource/Item/"+quote(code,safe=""))
             r.raise_for_status()
@@ -1795,7 +1802,7 @@ async def catalog_photo(code: str):
             decoded=unquote(parsed.path)
             if parsed.scheme or parsed.netloc or parsed.query or parsed.fragment or not decoded.startswith("/files/") or any(x in (".","..") for x in decoded.split("/")) or chr(92) in decoded:
                 raise HTTPException(404,"Public photo unavailable")
-            async with httpx.AsyncClient(base_url=os.environ["ERPNEXT_URL"].rstrip("/"),timeout=15) as public:
+            async with httpx.AsyncClient(base_url=os.environ["ERPNEXT_URL"].rstrip("/"),timeout=45) as public:
                 async with public.stream("GET",path) as photo:
                     photo.raise_for_status()
                     mime=photo.headers.get("content-type","").split(";")[0]
@@ -1807,8 +1814,10 @@ async def catalog_photo(code: str):
                         if len(chunks)>5*1024*1024:
                             raise HTTPException(413,"Photo too large")
             return Response(content=bytes(chunks),media_type=mime,headers={"Cache-Control":"no-cache","X-Content-Type-Options":"nosniff"})
-    except httpx.HTTPError:
-        raise HTTPException(404,"Photo unavailable")
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(404 if exc.response.status_code==404 else 502,"ERPNext photo request failed")
+    except httpx.RequestError:
+        raise HTTPException(503,"Photo service temporarily unavailable")
 
 @app.get("/api/pos/menu")
 async def pos_menu(request: Request, response: Response, profile: str = "", room: str = ""):
