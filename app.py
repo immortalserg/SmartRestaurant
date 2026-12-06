@@ -3,7 +3,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 
-app = FastAPI(title="SmartRestaurant", version="0.1.71-dev")
+app = FastAPI(title="SmartRestaurant", version="0.1.72-dev")
 
 @app.get("/health")
 def health():
@@ -2397,7 +2397,7 @@ e('upload').onclick=async()=>{const selected=rows.filter(x=>x.check.checked&&!x.
 async def public_dish_photo(filename: str,request: Request):
     # Proxy only flat public image filenames, without ERPNext authentication.
     import re
-    if not filename or len(filename)>255 or filename.startswith(".") or "/" in filename or chr(92) in filename or any(ord(x)<32 for x in filename) or not re.search(r"\\.(jpe?g|png|webp)$",filename,re.I):
+    if not filename or len(filename)>255 or filename.startswith(".") or "/" in filename or chr(92) in filename or any(ord(x)<32 for x in filename) or not re.search(r"\.(jpe?g|png|webp)$",filename,re.I):
         raise HTTPException(404,"Public image unavailable")
     headers={}
     for key in ("if-none-match","if-modified-since"):
