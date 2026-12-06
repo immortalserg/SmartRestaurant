@@ -3,7 +3,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 
-app = FastAPI(title="SmartRestaurant", version="0.1.66-dev")
+app = FastAPI(title="SmartRestaurant", version="0.1.67-dev")
 
 @app.get("/health")
 def health():
@@ -2211,11 +2211,11 @@ async def ingredients_import(data: IngredientTransfer,x_setup_key: str=Header(de
 @app.get("/catalog-transfer",response_class=HTMLResponse)
 def catalog_transfer_page():
     return """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Импорт / Экспорт</title><style>body{font:16px system-ui;margin:24px}button,input{font:inherit;padding:8px;margin:6px}table{border-collapse:collapse;width:100%}td,th{padding:8px;border-bottom:1px solid #ddd;text-align:left}</style><a href="/catalog">Каталог</a><h1>Импорт / Экспорт каталога</h1><label id="keyLabel">Ключ настройки <input id="key" type="password"></label><p><input type="file" id="file" accept=".json,application/json"><button id="preview">Предварительный просмотр</button><button id="apply" disabled>Импортировать</button><button id="export">Экспорт ингредиентов с кодами</button></p><p id="status"></p><table><thead><tr><th>Название</th><th>Категория</th><th>Единица</th><th>Код</th><th>Статус</th></tr></thead><tbody id="rows"></tbody></table><script>
-const e=id=>document.getElementById(id);e('key').value=sessionStorage.getItem('srSetupKey')||'';let draft=null;
+const e=id=>document.getElementById(id);e('key').value=sessionStorage.getItem('srSetupKey')||'';let draft=null,decisions={};
 async function api(path,body){const r=await fetch('/api/setup/catalog/'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-Setup-Key':encodeURIComponent(e('key').value)},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw Error(JSON.stringify(d.detail));return d}
-function transfer(confirm){return draft.items?api('dishes-import',{items:draft.items,confirm}):api('ingredients-import',{ingredients:draft.ingredients,confirm})} function render(d){e('rows').replaceChildren();for(const x of d.ingredients){const tr=document.createElement('tr');for(const v of [x.name,x.category,x.uom,x.code,x.error?JSON.stringify(x.error):x.status+(x.price!==undefined?' · '+x.price+' EUR':'')])tr.insertCell().textContent=v||'—';e('rows').append(tr)}}
-e('file').onchange=()=>{draft=null;e('apply').disabled=true};e('preview').onclick=async()=>{e('apply').disabled=true;try{draft=JSON.parse(await e('file').files[0].text());const d=await transfer(false);render(d);e('apply').disabled=d.ingredients.some(x=>x.error);e('status').textContent='Проверено: '+d.ingredients.length}catch(err){e('status').textContent=err.message}};
-e('apply').onclick=async()=>{e('apply').disabled=true;try{e('status').textContent='Импорт...';const d=await transfer(true);render(d);e('status').textContent=d.applied?'Импорт завершён. Экспортируйте коды.':'Импорт остановлен. Проверьте строки и повторите просмотр.'}catch(err){e('status').textContent=err.message}};
+function transfer(confirm){return draft.items?api('dishes-import',{items:draft.items,confirm,decisions}):api('ingredients-import',{ingredients:draft.ingredients,confirm})} function render(d){e('rows').replaceChildren();for(const x of d.ingredients){const tr=document.createElement('tr');for(const v of [x.name,x.category,x.uom,x.code,x.error?JSON.stringify(x.error):x.status+(x.price!==undefined?' · '+x.price+' EUR':'')])tr.insertCell().textContent=v||'—';if(draft?.items && (x.can_update||x.error)){const cell=tr.cells[4];if(x.changes?.length)cell.append(document.createTextNode(' · '+x.changes.join('; ')));const s=document.createElement('select');s.add(new Option('Пропустить','skip'));if(x.can_update)s.add(new Option('Обновить','update'));s.value=decisions[x.name]?.action||'skip';s.onchange=()=>{decisions[x.name]={action:s.value,snapshot:x.snapshot}};cell.append(s)}e('rows').append(tr)}}
+e('file').onchange=()=>{draft=null;e('apply').disabled=true};e('preview').onclick=async()=>{e('apply').disabled=true;try{decisions={};draft=JSON.parse(await e('file').files[0].text());const d=await transfer(false);render(d);e('apply').disabled=!draft.items&&d.ingredients.some(x=>x.error);e('status').textContent='Проверено: '+d.ingredients.length}catch(err){e('status').textContent=err.message}};
+e('apply').onclick=async()=>{e('apply').disabled=true;try{e('status').textContent='Импорт...';const d=await transfer(true);render(d);e('status').textContent=d.applied?'Импорт завершён. Проверьте статусы строк.':'Импорт остановлен. Проверьте строки и повторите просмотр.'}catch(err){e('status').textContent=err.message}};
 e('export').onclick=async()=>{try{const d=await api('ingredients-export');const url=URL.createObjectURL(new Blob([JSON.stringify(d,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='smartrestaurant_ingredients_export.json';a.click();URL.revokeObjectURL(url)}catch(err){e('status').textContent=err.message}};
 </script></html>"""
 
@@ -2241,6 +2241,7 @@ class DishImportRow(BaseModel):
 class DishImport(BaseModel):
     items: list[DishImportRow] = Field(min_length=1,max_length=500)
     confirm: bool = False
+    decisions: dict[str,dict] = Field(default_factory=dict)
 
 @app.post("/api/setup/catalog/dishes-import")
 async def dishes_import(data: DishImport,x_setup_key: str=Header(default="")):
@@ -2263,6 +2264,8 @@ async def dishes_import(data: DishImport,x_setup_key: str=Header(default="")):
             category=d.category.strip()
             matches=[x for x in items.values() if x["item_name"].strip().casefold()==name.casefold()]
             code=None
+            old_category=None
+            changes=[]
             if not name or not category or name.casefold() in seen:
                 errors.append("Empty or duplicate name")
             seen.add(name.casefold())
@@ -2273,13 +2276,19 @@ async def dishes_import(data: DishImport,x_setup_key: str=Header(default="")):
             if Decimal(str(d.price))!=Decimal(str(d.price)).quantize(Decimal("0.01")):
                 errors.append("Invalid price precision")
             if matches:
-                if len(matches)==1 and not matches[0]["is_stock_item"] and matches[0]["is_sales_item"] and not matches[0]["disabled"] and matches[0]["item_group"]==category and matches[0]["stock_uom"]==d.uom:
+                if len(matches)==1 and not matches[0]["is_stock_item"] and matches[0]["is_sales_item"] and not matches[0]["disabled"] and matches[0]["stock_uom"]==d.uom:
                     code=matches[0]["name"]
+                    old_category=matches[0]["item_group"]
+                    if old_category!=category:
+                        changes.append("Category: "+old_category+" → "+category)
                 else:
                     errors.append("Existing dish conflicts")
             prices=[p for p in catalog["Item Price"] if code and p["item_code"]==code and p["price_list"]==d.price_list]
-            if prices and (len(prices)!=1 or any(p["price_list_rate"]!=d.price or p["uom"]!=d.uom or p.get("customer") or p.get("supplier") or p.get("batch_no") or p.get("valid_upto") or p.get("packing_unit") or (p.get("valid_from") and p["valid_from"]>date.today().isoformat()) for p in prices)):
-                errors.append("Existing price differs or is special; review in catalog")
+            if prices and (len(prices)!=1 or any(p["uom"]!=d.uom or p.get("customer") or p.get("supplier") or p.get("batch_no") or p.get("valid_upto") or p.get("packing_unit") or (p.get("valid_from") and p["valid_from"]>date.today().isoformat()) for p in prices)):
+                errors.append("Special or ambiguous price; review in catalog")
+            old_price=prices[0]["price_list_rate"] if len(prices)==1 else None
+            if old_price is not None and old_price!=d.price:
+                changes.append(f"Price: {old_price} → {d.price} EUR")
             used=set()
             for ing in d.ingredients:
                 x=items.get(ing.code)
@@ -2287,29 +2296,43 @@ async def dishes_import(data: DishImport,x_setup_key: str=Header(default="")):
                 if not x or x["disabled"] or not x["is_stock_item"] or x["is_sales_item"] or x["stock_uom"]!=ing.uom or x["item_name"]!=ing.name or k in used:
                     errors.append("Invalid ingredient: "+ing.code)
                 used.add(k)
-            plan.append({"name":name,"category":category,"uom":d.uom,"price":d.price,"code":code,"status":"conflict" if errors else "existing" if code else "create","error":"; ".join(errors) or None,"has_price":bool(prices)})
-        if not data.confirm or any(x["error"] for x in plan):
+            snapshot={"code":code,"category":old_category,"price":old_price,"price_name":prices[0]["name"] if len(prices)==1 else None}
+            decision=data.decisions.get(name,{})
+            action=decision.get("action")
+            if action=="update" and decision.get("snapshot")!=snapshot:
+                errors.append("Existing record changed; preview again")
+            skip=action=="skip" or bool(errors) or (bool(changes) and action!="update")
+            plan.append({"name":name,"category":category,"uom":d.uom,"price":d.price,"code":code,"status":"conflict" if errors else "review" if changes else "existing" if code else "create","error":"; ".join(errors) or None,"changes":changes,"snapshot":snapshot,"can_update":bool(changes and not errors),"skip":skip,"has_price":bool(prices)})
+        if not data.confirm:
             return {"applied":False,"ingredients":plan}
         for d,row in zip(data.items,plan):
+            if row["skip"]:
+                row["status"]="skipped"
+                continue
             try:
-                if not row["code"]:
+                if not row["code"] or row["snapshot"]["category"]!=row["category"]:
                     if row["category"] not in groups:
                         await create_catalog_group(CatalogGroupInput(name=row["category"],parent=roots[0]),x_setup_key)
                         groups[row["category"]]={}
-                    result=await create_catalog_item(CatalogItemInput(name=row["name"],group=row["category"],uom=d.uom,kind="dish"),x_setup_key)
-                    row["code"]=result["name"]
-                if not row["has_price"]:
-                    await save_catalog_price(CatalogPriceInput(code=row["code"],price_list=d.price_list,rate=d.price),x_setup_key)
+                    if not row["code"]:
+                        result=await create_catalog_item(CatalogItemInput(name=row["name"],group=row["category"],uom=d.uom,kind="dish"),x_setup_key)
+                        row["code"]=result["name"]
+                    else:
+                        async with httpx.AsyncClient(base_url=os.environ["ERPNEXT_URL"].rstrip("/"),timeout=30) as client:
+                            await menu_login(client)
+                            res=await client.put("/api/resource/Item/"+quote(row["code"],safe=""),json={"item_group":row["category"]})
+                            res.raise_for_status()
+                if not row["has_price"] or row["snapshot"]["price"]!=d.price:
+                    await save_catalog_price(CatalogPriceInput(code=row["code"],price_list=d.price_list,rate=d.price,expected_name=row["snapshot"]["price_name"],expected_rate=row["snapshot"]["price"]),x_setup_key)
                 with closing(assignment_db()) as db:
                     db.execute("CREATE TABLE IF NOT EXISTS sr_recipe_drafts (item TEXT PRIMARY KEY,payload TEXT NOT NULL)")
                     db.execute("INSERT OR IGNORE INTO sr_recipe_drafts(item,payload) VALUES(?,?)",(row["code"],json.dumps(d.model_dump(),ensure_ascii=False)))
                     db.commit()
                 row["status"]="saved; recipe draft"
-            except HTTPException as exc:
+            except (HTTPException,httpx.HTTPError) as exc:
                 row["status"]="error"
-                row["error"]=exc.detail
-                return {"applied":False,"partial":True,"ingredients":plan}
-        return {"applied":True,"ingredients":plan}
+                row["error"]=exc.detail if isinstance(exc,HTTPException) else "ERPNext request failed"
+        return {"applied":not any(x["status"]=="error" for x in plan),"ingredients":plan}
 
 @app.get("/api/setup/catalog/recipe-draft")
 async def get_recipe_draft(code: str,x_setup_key: str=Header(default="")):
