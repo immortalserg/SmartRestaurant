@@ -3,7 +3,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 
-app = FastAPI(title="SmartRestaurant", version="0.1.56-dev")
+app = FastAPI(title="SmartRestaurant", version="0.1.57-dev")
 
 @app.get("/health")
 def health():
@@ -1094,7 +1094,7 @@ async def employee_logout(request: Request,response: Response):
 
 @app.get("/employee",response_class=HTMLResponse)
 def employee_home():
-    return """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SmartRestaurant</title><style>body{font:16px system-ui;background:#f4f5f7;color:#18202a;max-width:760px;margin:50px auto;padding:24px}main{background:white;padding:28px;border-radius:16px}button{padding:12px;border:0;border-radius:8px;background:#245b46;color:white}</style><main><h1>SmartRestaurant</h1><p id="identity">Проверка сессии...</p><section id="work" hidden><p>Рабочий кабинет сотрудника. Выбор рабочих мест будет добавлен следующим этапом.</p><a href="/workspace">Оригинальные интерфейсы ERPNext / URY</a></section><p><button id="logout">Выйти</button></p></main><script>const s=document.getElementById('identity');async function load(){try{const r=await fetch('/api/auth/me',{cache:'no-store'});if(r.status===401){location.replace('/login');return}if(!r.ok)throw Error();const d=await r.json();s.textContent='Пользователь: '+d.user;document.getElementById('work').hidden=false}catch(e){s.textContent='Не удалось проверить сессию'}}document.getElementById('logout').onclick=async()=>{try{const r=await fetch('/api/auth/logout',{method:'POST'});if(r.ok)location.replace('/login');else throw Error()}catch(e){s.textContent='Не удалось завершить сессию'}};load();</script></html>"""
+    return """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SmartRestaurant</title><style>body{font:16px system-ui;background:#f4f5f7;color:#18202a;max-width:760px;margin:50px auto;padding:24px}main{background:white;padding:28px;border-radius:16px}button{padding:12px;border:0;border-radius:8px;background:#245b46;color:white}</style><main><h1>SmartRestaurant</h1><p id="identity">Проверка сессии...</p><section id="work" hidden><p><a href="/pos">Открыть кассу SmartRestaurant</a></p><a href="/workspace">Оригинальные интерфейсы ERPNext / URY</a></section><p><button id="logout">Выйти</button></p></main><script>const s=document.getElementById('identity');async function load(){try{const r=await fetch('/api/auth/me',{cache:'no-store'});if(r.status===401){location.replace('/login');return}if(!r.ok)throw Error();const d=await r.json();s.textContent='Пользователь: '+d.user;document.getElementById('work').hidden=false}catch(e){s.textContent='Не удалось проверить сессию'}}document.getElementById('logout').onclick=async()=>{try{const r=await fetch('/api/auth/logout',{method:'POST'});if(r.ok)location.replace('/login');else throw Error()}catch(e){s.textContent='Не удалось завершить сессию'}};load();</script></html>"""
 
 @app.get("/api/setup/catalog")
 async def catalog_overview(x_setup_key: str = Header(default="")):
@@ -1785,3 +1785,80 @@ async def catalog_photo(code: str):
             return Response(content=bytes(chunks),media_type=mime,headers={"Cache-Control":"no-cache","X-Content-Type-Options":"nosniff"})
     except httpx.HTTPError:
         raise HTTPException(404,"Photo unavailable")
+
+@app.get("/api/pos/menu")
+async def pos_menu(request: Request, response: Response, profile: str = "", room: str = ""):
+    user=await current_employee(request)
+    response.headers["Cache-Control"]="no-store"
+    try:
+        async with httpx.AsyncClient(base_url=os.environ["ERPNEXT_URL"].rstrip("/"),timeout=40) as client:
+            await menu_login(client)
+            async def doc(dt,name):
+                r=await client.get("/api/resource/"+quote(dt,safe="")+"/"+quote(name,safe=""))
+                r.raise_for_status()
+                return r.json()["data"]
+            u=await doc("User",user)
+            if not u.get("enabled") or "URY Cashier" not in {x["role"] for x in u.get("roles",[])}:
+                raise HTTPException(403,"Cashier role required")
+            approved=stored_assignments(user)
+            options=[]
+            for row in await menu_list(client,"POS Profile",["name","branch","restaurant","currency"]):
+                p=await doc("POS Profile",row["name"])
+                if p.get("disabled") or not any(x.get("user")==user for x in p.get("applicable_for_users",[])):
+                    continue
+                branch=await doc("Branch",p["branch"])
+                native=[x for x in branch.get("user",[]) if x.get("user")==user]
+                if not native:
+                    continue
+                rooms={x["room"] for x in native if x.get("room")}
+                if approved is not None:
+                    w=next((x for x in approved if x["branch"]==p["branch"] and p["name"] in x["pos_profiles"]),None)
+                    if not w:
+                        continue
+                    rooms &= set(w["rooms"])
+                if rooms:
+                    options.append({"name":p["name"],"branch":p["branch"],"restaurant":p.get("restaurant"),"currency":p["currency"],"rooms":sorted(rooms)})
+            if not options:
+                raise HTTPException(403,"No assigned POS and room")
+            selected=next((x for x in options if x["name"]==profile),None) if profile else options[0]
+            if not selected:
+                raise HTTPException(403,"POS not assigned")
+            room=room or selected["rooms"][0]
+            if room not in selected["rooms"]:
+                raise HTTPException(403,"Room not assigned")
+            restaurant=await doc("URY Restaurant",selected["restaurant"])
+            if restaurant.get("branch")!=selected["branch"]:
+                raise HTTPException(409,"Restaurant branch mismatch")
+            if restaurant.get("order_type_wise_menu"):
+                raise HTTPException(409,"Order-type menus not supported in preview")
+            name=restaurant.get("active_menu")
+            if restaurant.get("room_wise_menu"):
+                name=next((x.get("menu") for x in restaurant.get("menu_for_room",[]) if x.get("room")==room),None)
+            if not name:
+                raise HTTPException(409,"No active menu assigned")
+            menu=await doc("URY Menu",name)
+            if not menu.get("enabled") or menu.get("branch")!=selected["branch"]:
+                raise HTTPException(409,"Menu unavailable")
+            items=[]
+            for row in menu.get("items",[]):
+                if row.get("disabled"):
+                    continue
+                item=await doc("Item",row["item"])
+                if item.get("disabled") or not item.get("is_sales_item"):
+                    continue
+                items.append({"code":item["name"],"name":item["item_name"],"group":item["item_group"],"rate":row["rate"],"image":bool(item.get("image"))})
+            return {"profiles":options,"profile":selected["name"],"room":room,"menu":name,"currency":selected["currency"],"items":items}
+    except httpx.HTTPError:
+        raise HTTPException(502,"Unable to load native POS menu")
+
+@app.get("/pos",response_class=HTMLResponse)
+def pos_page():
+    return """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SmartRestaurant POS</title><style>body{font:16px system-ui;margin:16px;background:#f4f5f7;color:#18202a}header{display:flex;gap:12px;flex-wrap:wrap;align-items:center}main{display:grid;grid-template-columns:2fr 1fr;gap:16px}section,aside{background:white;padding:16px;border-radius:12px}#items{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}button,select,input{font:inherit;padding:10px;border:1px solid #ccc;border-radius:8px;background:white}button{cursor:pointer}#items button{text-align:left;min-height:100px}img{width:100%;height:100px;object-fit:cover;border-radius:6px}.line{display:flex;gap:8px;align-items:center;margin:10px 0}.line span{flex:1}@media(max-width:700px){main{grid-template-columns:1fr}}</style><header><h2>SmartRestaurant POS</h2><a href="/employee">Кабинет</a><select id="profile"></select><select id="room"></select><button id="refresh">Обновить</button></header><p id="status">Загрузка...</p><main><section><input id="search" placeholder="Поиск блюда"><select id="group"></select><div id="items"></div></section><aside><h2>Корзина</h2><div id="cart"></div><h3 id="total"></h3><button id="clear">Очистить</button><p>Тестовый режим: без оплаты и записи заказа.</p></aside></main><script>
+const el=id=>document.getElementById(id);let data=null,cart=new Map();const money=n=>new Intl.NumberFormat('ru',{style:'currency',currency:data.currency}).format(n);
+function options(id,values,selected){el(id).replaceChildren();for(const v of values){const o=new Option(v.label||v.value,v.value);el(id).add(o)}el(id).value=selected}
+async function load(profile='',room=''){el('status').textContent='Загрузка...';try{const r=await fetch('/api/pos/menu?'+new URLSearchParams({profile,room}),{cache:'no-store'});if(r.status===401){location.replace('/login');return}const d=await r.json();if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:'Ошибка загрузки');data=d;cart.clear();options('profile',d.profiles.map(x=>({value:x.name})),d.profile);options('room',d.profiles.find(x=>x.name===d.profile).rooms.map(x=>({value:x})),d.room);options('group',[{value:'',label:'Все категории'},...Array.from(new Set(d.items.map(x=>x.group))).sort().map(x=>({value:x}))],'');el('status').textContent=d.menu+' — '+d.room;render();basket()}catch(e){data=null;cart.clear();el('items').replaceChildren();el('cart').replaceChildren();el('total').textContent='';el('status').textContent=e.message}}
+function render(){if(!data)return;el('items').replaceChildren();for(const x of data.items){if(el('group').value&&x.group!==el('group').value)continue;if(!(x.name+' '+x.code).toLowerCase().includes(el('search').value.toLowerCase()))continue;const b=document.createElement('button');if(x.image){const img=document.createElement('img');img.src='/images/'+encodeURIComponent(x.code);img.alt=x.name;img.loading='lazy';b.append(img)}const t=document.createElement('div');t.textContent=x.name+' — '+money(x.rate);b.append(t);b.onclick=()=>{cart.set(x.code,(cart.get(x.code)||0)+1);basket()};el('items').append(b)}}
+function basket(){el('cart').replaceChildren();let total=0;for(const [code,n] of cart){const x=data.items.find(y=>y.code===code);total+=Math.round(x.rate*100)*n;const line=document.createElement('div');line.className='line';const label=document.createElement('span');label.textContent=x.name+' × '+n+' — '+money(x.rate*n);line.append(label);for(const delta of [-1,1]){const b=document.createElement('button');b.textContent=delta<0?'−':'+';b.onclick=()=>{const q=n+delta;if(q)cart.set(code,q);else cart.delete(code);basket()};line.append(b)}el('cart').append(line)}el('total').textContent='Итого: '+money(total/100)}
+function change(p,r){if(cart.size&&!confirm('Очистить корзину и загрузить меню?')){el('profile').value=data.profile;el('room').value=data.room;return}load(p,r)}
+el('profile').onchange=()=>change(el('profile').value,'');el('room').onchange=()=>change(el('profile').value,el('room').value);el('refresh').onclick=()=>change(el('profile').value,el('room').value);el('search').oninput=render;el('group').onchange=render;el('clear').onclick=()=>{cart.clear();if(data)basket()};load();
+</script></html>"""
