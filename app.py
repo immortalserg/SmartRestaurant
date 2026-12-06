@@ -3,7 +3,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 
-app = FastAPI(title="SmartRestaurant", version="0.1.59-dev")
+app = FastAPI(title="SmartRestaurant", version="0.1.60-dev")
 
 @app.get("/health")
 def health():
@@ -1842,6 +1842,11 @@ async def pos_menu(request: Request, response: Response, profile: str = "", room
             menu=await doc("URY Menu",name)
             if not menu.get("enabled") or menu.get("branch")!=selected["branch"]:
                 raise HTTPException(409,"Menu unavailable")
+            import json
+            with closing(assignment_db()) as db:
+                recipe_table(db)
+                recipes={code:json.loads(payload) for code,payload in db.execute("SELECT item,payload FROM sr_recipes")}
+            ingredients={x["name"]:x for x in await menu_list(client,"Item",["name","item_name","disabled","is_stock_item"])} if recipes else {}
             items=[]
             for row in menu.get("items",[]):
                 if row.get("disabled"):
@@ -1849,19 +1854,35 @@ async def pos_menu(request: Request, response: Response, profile: str = "", room
                 item=await doc("Item",row["item"])
                 if item.get("disabled") or not item.get("is_sales_item"):
                     continue
-                items.append({"code":item["name"],"name":item["item_name"],"group":item["item_group"],"rate":row["rate"],"image":bool(item.get("image"))})
+                modifiers=[]
+                unavailable=False
+                for ing in recipes.get(item["name"],[]):
+                    mode=ing.get("mode") or ("required" if ing.get("required",True) else "removable")
+                    source=ingredients.get(ing["item"])
+                    if not source or source.get("disabled") or not source.get("is_stock_item"):
+                        if mode=="required":
+                            unavailable=True
+                        continue
+                    modifiers.append({"code":ing["item"],"name":source["item_name"],"mode":mode,"extra_price":ing.get("extra_price",0)})
+                items.append({"code":item["name"],"name":item["item_name"],"group":item["item_group"],"rate":row["rate"],"image":bool(item.get("image")),"modifiers":modifiers,"unavailable":unavailable})
             return {"profiles":options,"profile":selected["name"],"room":room,"menu":name,"currency":selected["currency"],"items":items}
     except httpx.HTTPError:
         raise HTTPException(502,"Unable to load native POS menu")
 
 @app.get("/pos",response_class=HTMLResponse)
 def pos_page():
-    return """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SmartRestaurant POS</title><style>body{font:16px system-ui;margin:16px;background:#f4f5f7;color:#18202a}header{display:flex;gap:12px;flex-wrap:wrap;align-items:center}main{display:grid;grid-template-columns:2fr 1fr;gap:16px}section,aside{background:white;padding:16px;border-radius:12px}#items{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}button,select,input{font:inherit;padding:10px;border:1px solid #ccc;border-radius:8px;background:white}button{cursor:pointer}#items button{text-align:left;min-height:100px}img{width:100%;height:100px;object-fit:cover;border-radius:6px}.line{display:flex;gap:8px;align-items:center;margin:10px 0}.line span{flex:1}@media(max-width:700px){main{grid-template-columns:1fr}}</style><header><h2>SmartRestaurant POS</h2><a href="/employee">Кабинет</a><select id="profile"></select><select id="room"></select><button id="refresh">Обновить</button></header><p id="status">Загрузка...</p><main><section><input id="search" placeholder="Поиск блюда"><select id="group"></select><div id="items"></div></section><aside><h2>Корзина</h2><div id="cart"></div><h3 id="total"></h3><button id="clear">Очистить</button><p>Тестовый режим: без оплаты и записи заказа.</p></aside></main><script>
+    return """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SmartRestaurant POS</title><style>body{font:16px system-ui;margin:16px;background:#f4f5f7;color:#18202a}header{display:flex;gap:12px;flex-wrap:wrap;align-items:center}main{display:grid;grid-template-columns:2fr 1fr;gap:16px}section,aside{background:white;padding:16px;border-radius:12px}#items{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}button,select,input{font:inherit;padding:10px;border:1px solid #ccc;border-radius:8px;background:white}button{cursor:pointer}#items button{text-align:left;min-height:100px}img{width:100%;height:100px;object-fit:cover;border-radius:6px}.line{display:flex;gap:8px;align-items:center;margin:10px 0}.line span{flex:1}@media(max-width:700px){main{grid-template-columns:1fr}}</style><header><h2>SmartRestaurant POS</h2><a href="/employee">Кабинет</a><select id="profile"></select><select id="room"></select><button id="refresh">Обновить</button></header><p id="status">Загрузка...</p><main><section><input id="search" placeholder="Поиск блюда"><select id="group"></select><div id="items"></div></section><aside><h2>Корзина</h2><div id="cart"></div><h3 id="total"></h3><button id="clear">Очистить</button><p>Тестовый режим: без оплаты и записи заказа.</p></aside></main><dialog id="custom" style="width:min(420px,85vw);border:0;border-radius:12px;padding:20px"><h2 id="customTitle"></h2><div id="customRows"></div><h3 id="customTotal"></h3><button id="customAdd">Добавить в корзину</button><button id="customCancel">Отмена</button></dialog><script>
 const el=id=>document.getElementById(id);let data=null,cart=new Map();const money=n=>new Intl.NumberFormat('ru',{style:'currency',currency:data.currency}).format(n);
 function options(id,values,selected){el(id).replaceChildren();for(const v of values){const o=new Option(v.label||v.value,v.value);el(id).add(o)}el(id).value=selected}
 async function load(profile='',room=''){el('status').textContent='Загрузка...';try{const r=await fetch('/api/pos/menu?'+new URLSearchParams({profile,room}),{cache:'no-store'});if(r.status===401){location.replace('/login');return}const d=await r.json();if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:'Ошибка загрузки');data=d;cart.clear();options('profile',d.profiles.map(x=>({value:x.name})),d.profile);options('room',d.profiles.find(x=>x.name===d.profile).rooms.map(x=>({value:x})),d.room);options('group',[{value:'',label:'Все категории'},...Array.from(new Set(d.items.map(x=>x.group))).sort().map(x=>({value:x}))],'');el('status').textContent=d.menu+' — '+d.room;render();basket()}catch(e){data=null;cart.clear();el('items').replaceChildren();el('cart').replaceChildren();el('total').textContent='';el('status').textContent=e.message}}
-function render(){if(!data)return;el('items').replaceChildren();for(const x of data.items){if(el('group').value&&x.group!==el('group').value)continue;if(!(x.name+' '+x.code).toLowerCase().includes(el('search').value.toLowerCase()))continue;const b=document.createElement('button');if(x.image){const img=document.createElement('img');img.src='/images/'+encodeURIComponent(x.code);img.alt=x.name;img.loading='lazy';b.append(img)}const t=document.createElement('div');t.textContent=x.name+' — '+money(x.rate);b.append(t);b.onclick=()=>{cart.set(x.code,(cart.get(x.code)||0)+1);basket()};el('items').append(b)}}
-function basket(){el('cart').replaceChildren();let total=0;for(const [code,n] of cart){const x=data.items.find(y=>y.code===code);total+=Math.round(x.rate*100)*n;const line=document.createElement('div');line.className='line';const label=document.createElement('span');label.textContent=x.name+' × '+n+' — '+money(x.rate*n);line.append(label);for(const delta of [-1,1]){const b=document.createElement('button');b.textContent=delta<0?'−':'+';b.onclick=()=>{const q=n+delta;if(q)cart.set(code,q);else cart.delete(code);basket()};line.append(b)}el('cart').append(line)}el('total').textContent='Итого: '+money(total/100)}
+function render(){if(!data)return;el('items').replaceChildren();for(const x of data.items){if(el('group').value&&x.group!==el('group').value)continue;if(!(x.name+' '+x.code).toLowerCase().includes(el('search').value.toLowerCase()))continue;const b=document.createElement('button');if(x.image){const img=document.createElement('img');img.src='/images/'+encodeURIComponent(x.code);img.alt=x.name;img.loading='lazy';b.append(img)}const t=document.createElement('div');t.textContent=x.name+' — '+money(x.rate);b.append(t);b.disabled=x.unavailable;b.onclick=()=>customize(x);el('items').append(b)}}
+let pending=null;
+function put(x,selected){const choices=x.modifiers.filter(m=>m.mode!=='required').map((m,i)=>({code:m.code,mode:m.mode,selected:selected[i]}));const key=JSON.stringify([x.code,choices]);const price=Math.round(Number(x.rate)*100)+x.modifiers.filter(m=>m.mode!=='required').reduce((sum,m,i)=>sum+(m.mode==='extra'&&selected[i]?Math.round(Number(m.extra_price)*100):0),0);const notes=x.modifiers.filter(m=>m.mode!=='required').flatMap((m,i)=>m.mode==='extra'&&selected[i]?['+ '+m.name]:m.mode==='removable'&&!selected[i]?['Без '+m.name]:[]);const old=cart.get(key);cart.set(key,{name:x.name,price,notes,n:(old?.n||0)+1});basket()}
+function customize(x){if(x.unavailable)return;const mods=x.modifiers.filter(m=>m.mode!=='required');if(!mods.length){put(x,[]);return}pending=x;el('customTitle').textContent=x.name;el('customRows').replaceChildren();for(const m of mods){const label=document.createElement('label');label.style.cssText='display:flex;align-items:center;gap:12px;padding:12px 0';const input=document.createElement('input');input.type='checkbox';input.checked=m.mode==='removable';input.onchange=customTotal;label.append(input,document.createTextNode(m.name+(m.mode==='extra'?' (+ '+money(m.extra_price)+')':' (в составе)')));el('customRows').append(label)}customTotal();el('custom').showModal()}
+function customSelected(){return Array.from(el('customRows').querySelectorAll('input'),x=>x.checked)}
+function customTotal(){const selected=customSelected();let cents=Math.round(Number(pending.rate)*100);pending.modifiers.filter(m=>m.mode!=='required').forEach((m,i)=>{if(m.mode==='extra'&&selected[i])cents+=Math.round(Number(m.extra_price)*100)});el('customTotal').textContent=money(cents/100)}
+el('customAdd').onclick=()=>{if(pending)put(pending,customSelected());el('custom').close();pending=null};el('customCancel').onclick=()=>{el('custom').close();pending=null};
+function basket(){el('cart').replaceChildren();let total=0;for(const [key,x] of cart){total+=x.price*x.n;const line=document.createElement('div');line.className='line';const label=document.createElement('span');label.textContent=x.name+' × '+x.n+' — '+money(x.price*x.n/100);for(const note of x.notes){const small=document.createElement('small');small.style.display='block';small.textContent=note;label.append(small)}line.append(label);for(const delta of [-1,1]){const b=document.createElement('button');b.textContent=delta<0?'−':'+';b.onclick=()=>{x.n+=delta;if(!x.n)cart.delete(key);basket()};line.append(b)}el('cart').append(line)}el('total').textContent='Итого: '+money(total/100)}
 function change(p,r){if(cart.size&&!confirm('Очистить корзину и загрузить меню?')){el('profile').value=data.profile;el('room').value=data.room;return}load(p,r)}
 el('profile').onchange=()=>change(el('profile').value,'');el('room').onchange=()=>change(el('profile').value,el('room').value);el('refresh').onclick=()=>change(el('profile').value,el('room').value);el('search').oninput=render;el('group').onchange=render;el('clear').onclick=()=>{cart.clear();if(data)basket()};load();
 </script></html>"""
