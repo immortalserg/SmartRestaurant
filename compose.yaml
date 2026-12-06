@@ -9,9 +9,11 @@ services:
       ERPNEXT_USER: ${ERPNEXT_USER:-Administrator}
       ERPNEXT_PASSWORD: ${ERPNEXT_PASSWORD:?Set ERPNEXT_PASSWORD in .env}
 
+      SMARTRESTAURANT_PHOTOS: /photos
       SETUP_KEY: ${SETUP_KEY:-}
     volumes:
       - smartrestaurant_data:/data
+      - ${PHOTO_DIRECTORY:-./photos}:/photos
 
 volumes:
   smartrestaurant_data:
