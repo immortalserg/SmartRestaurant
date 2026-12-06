@@ -3,7 +3,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 
-app = FastAPI(title="SmartRestaurant", version="0.1.61-dev")
+app = FastAPI(title="SmartRestaurant", version="0.1.62-dev")
 
 @app.get("/health")
 def health():
@@ -1890,7 +1890,7 @@ el('profile').onchange=()=>change(el('profile').value,'');el('room').onchange=()
 @app.middleware("http")
 async def local_test_ui(request: Request, call_next):
     response=await call_next(request)
-    if local_test_mode() and request.url.path in ("/","/catalog","/menus","/menu-assignments") and "text/html" in response.headers.get("content-type",""):
+    if local_test_mode() and request.url.path in ("/","/catalog","/menus","/menu-assignments","/translation") and "text/html" in response.headers.get("content-type",""):
         raw=b"".join([chunk async for chunk in response.body_iterator]).decode("utf-8")
         raw=raw.replace("<meta charset=\"utf-8\">",'<meta charset="utf-8"><script>window.localTest=true;sessionStorage.removeItem("srSetupKey");</script><style>label:has(#sessionKey),#sessionConnect,#sessionLogout,input#key[type=password]{display:none!important}</style>')
         raw=raw.replace('placeholder="Ключ настройки" required','placeholder="Ключ настройки"')
@@ -1921,3 +1921,89 @@ async def kiosk_login(request: Request):
             raise HTTPException(401,"Invalid credentials",headers=headers)
         raise
     return response
+
+class TranslationSettings(BaseModel):
+    url: str = Field(max_length=500)
+    source: str = Field(default="en",max_length=16)
+    targets: list[str] = Field(default_factory=lambda:["fr","de","ru"],max_length=30)
+    automatic: bool = True
+
+def translation_settings():
+    import json
+    with closing(assignment_db()) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS sr_settings (key TEXT PRIMARY KEY, payload TEXT NOT NULL)")
+        row=db.execute("SELECT payload FROM sr_settings WHERE key='translation'").fetchone()
+    return TranslationSettings.model_validate_json(row[0]) if row else TranslationSettings(url=os.environ.get("LIBRETRANSLATE_URL","http://192.168.20.99:5000"))
+
+async def translation_languages(settings):
+    try:
+        async with httpx.AsyncClient(timeout=15,follow_redirects=False,trust_env=False) as client:
+            res=await client.get(settings.url.rstrip("/")+"/languages")
+            res.raise_for_status()
+            rows=res.json()
+            if not isinstance(rows,list) or not all(isinstance(x,dict) and isinstance(x.get("code"),str) for x in rows):
+                raise ValueError()
+            return rows
+    except (httpx.HTTPError,ValueError):
+        raise HTTPException(502,"LibreTranslate unavailable or invalid language response")
+
+@app.get("/api/setup/translation")
+def get_translation_settings(x_setup_key: str=Header(default="")):
+    get_item_code_settings(x_setup_key)
+    return translation_settings()
+
+@app.post("/api/setup/translation")
+async def save_translation_settings(data: TranslationSettings,x_setup_key: str=Header(default="")):
+    get_item_code_settings(x_setup_key)
+    from urllib.parse import urlsplit
+    try:
+        u=urlsplit(data.url)
+        if u.scheme not in ("http","https") or not u.hostname or u.username or u.password or u.query or u.fragment:
+            raise ValueError()
+    except ValueError:
+        raise HTTPException(400,"Invalid LibreTranslate URL")
+    rows=await translation_languages(data)
+    source=next((x for x in rows if x["code"]==data.source),None)
+    if not source or not set(data.targets).issubset(set(source.get("targets",[]))) or data.source in data.targets:
+        raise HTTPException(400,"Unsupported translation language pair")
+    with closing(assignment_db()) as db:
+        with db:
+            db.execute("INSERT INTO sr_settings(key,payload) VALUES('translation',?) ON CONFLICT(key) DO UPDATE SET payload=excluded.payload",(data.model_dump_json(),))
+    return data
+
+@app.get("/api/setup/translation/languages")
+async def get_translation_languages(x_setup_key: str=Header(default="")):
+    get_item_code_settings(x_setup_key)
+    return await translation_languages(translation_settings())
+
+class TranslationTest(BaseModel):
+    text: str = Field(min_length=1,max_length=500)
+
+@app.post("/api/setup/translation/test")
+async def test_translation(data: TranslationTest,x_setup_key: str=Header(default="")):
+    get_item_code_settings(x_setup_key)
+    settings=translation_settings()
+    results={}
+    async with httpx.AsyncClient(timeout=30,follow_redirects=False,trust_env=False) as client:
+        for target in dict.fromkeys(settings.targets):
+            try:
+                payload={"q":data.text,"source":settings.source,"target":target,"format":"text"}
+                if os.environ.get("LIBRETRANSLATE_API_KEY"):
+                    payload["api_key"]=os.environ["LIBRETRANSLATE_API_KEY"]
+                res=await client.post(settings.url.rstrip("/")+"/translate",json=payload)
+                res.raise_for_status()
+                value=res.json()["translatedText"]
+                if not isinstance(value,str):
+                    raise ValueError()
+                results[target]={"text":value}
+            except (httpx.HTTPError,ValueError,KeyError):
+                results[target]={"error":"Translation failed"}
+    return results
+
+@app.get("/translation",response_class=HTMLResponse)
+def translation_page():
+    return """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Локализация</title><style>body{font:16px system-ui;max-width:760px;margin:24px auto;padding:16px}label{display:block;margin:12px 0}input,button{font:inherit;padding:10px}input:not([type=checkbox]){width:95%}pre{white-space:pre-wrap}</style><a href="/">Администрирование</a><h1>LibreTranslate</h1><label>Ключ настройки<input id="key" type="password"></label><label>URL<input id="url"></label><label>Исходный язык<input id="source"></label><label>Целевые языки через запятую<input id="targets"></label><label><input id="auto" type="checkbox"> Автоматический перевод (настройка для будущего этапа)</label><button id="save">Сохранить и проверить подключение</button> <button id="languages">Доступные языки</button><h2>Проверка перевода</h2><input id="sample" value="Red Onion"><button id="test">Перевести</button><pre id="result"></pre><script>
+const e=id=>document.getElementById(id);e('key').value=sessionStorage.getItem('srSetupKey')||'';async function api(path,body){const r=await fetch('/api/setup/translation'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-Setup-Key':encodeURIComponent(e('key').value)},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:JSON.stringify(d.detail));return d}
+async function run(fn){try{e('result').textContent='Загрузка...';e('result').textContent=JSON.stringify(await fn(),null,2)}catch(err){e('result').textContent=err.message}}
+async function load(){try{const d=await api('');e('url').value=d.url;e('source').value=d.source;e('targets').value=d.targets.join(',');e('auto').checked=d.automatic}catch(err){e('result').textContent=err.message}}e('key').onchange=load;e('save').onclick=()=>run(()=>api('',{url:e('url').value,source:e('source').value.trim(),targets:e('targets').value.split(',').map(x=>x.trim()).filter(Boolean),automatic:e('auto').checked}));e('languages').onclick=()=>run(()=>api('/languages'));e('test').onclick=()=>run(()=>api('/test',{text:e('sample').value}));load();
+</script></html>"""
