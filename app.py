@@ -3,7 +3,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 
-app = FastAPI(title="SmartRestaurant", version="0.1.62-dev")
+app = FastAPI(title="SmartRestaurant", version="0.1.63-dev")
 
 @app.get("/health")
 def health():
@@ -2002,8 +2002,114 @@ async def test_translation(data: TranslationTest,x_setup_key: str=Header(default
 
 @app.get("/translation",response_class=HTMLResponse)
 def translation_page():
-    return """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Локализация</title><style>body{font:16px system-ui;max-width:760px;margin:24px auto;padding:16px}label{display:block;margin:12px 0}input,button{font:inherit;padding:10px}input:not([type=checkbox]){width:95%}pre{white-space:pre-wrap}</style><a href="/">Администрирование</a><h1>LibreTranslate</h1><label>Ключ настройки<input id="key" type="password"></label><label>URL<input id="url"></label><label>Исходный язык<input id="source"></label><label>Целевые языки через запятую<input id="targets"></label><label><input id="auto" type="checkbox"> Автоматический перевод (настройка для будущего этапа)</label><button id="save">Сохранить и проверить подключение</button> <button id="languages">Доступные языки</button><h2>Проверка перевода</h2><input id="sample" value="Red Onion"><button id="test">Перевести</button><pre id="result"></pre><script>
+    return """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Локализация</title><style>body{font:16px system-ui;max-width:760px;margin:24px auto;padding:16px}label{display:block;margin:12px 0}input,button{font:inherit;padding:10px}input:not([type=checkbox]){width:95%}pre{white-space:pre-wrap}</style><a href="/">Администрирование</a><h1>LibreTranslate</h1><label>Ключ настройки<input id="key" type="password"></label><label>URL<input id="url"></label><label>Исходный язык<input id="source"></label><label>Целевые языки через запятую<input id="targets"></label><label><input id="auto" type="checkbox"> Автоматический перевод каталога</label><button id="save">Сохранить и проверить подключение</button> <button id="languages">Доступные языки</button><h2>Переводы каталога</h2><button id="queue">Перевести весь каталог</button><button id="progress">Состояние переводов</button><h2>Проверка перевода</h2><input id="sample" value="Red Onion"><button id="test">Перевести</button><pre id="result"></pre><script>
 const e=id=>document.getElementById(id);e('key').value=sessionStorage.getItem('srSetupKey')||'';async function api(path,body){const r=await fetch('/api/setup/translation'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-Setup-Key':encodeURIComponent(e('key').value)},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:JSON.stringify(d.detail));return d}
 async function run(fn){try{e('result').textContent='Загрузка...';e('result').textContent=JSON.stringify(await fn(),null,2)}catch(err){e('result').textContent=err.message}}
-async function load(){try{const d=await api('');e('url').value=d.url;e('source').value=d.source;e('targets').value=d.targets.join(',');e('auto').checked=d.automatic}catch(err){e('result').textContent=err.message}}e('key').onchange=load;e('save').onclick=()=>run(()=>api('',{url:e('url').value,source:e('source').value.trim(),targets:e('targets').value.split(',').map(x=>x.trim()).filter(Boolean),automatic:e('auto').checked}));e('languages').onclick=()=>run(()=>api('/languages'));e('test').onclick=()=>run(()=>api('/test',{text:e('sample').value}));load();
+async function load(){try{const d=await api('');e('url').value=d.url;e('source').value=d.source;e('targets').value=d.targets.join(',');e('auto').checked=d.automatic}catch(err){e('result').textContent=err.message}}e('key').onchange=load;e('save').onclick=()=>run(()=>api('',{url:e('url').value,source:e('source').value.trim(),targets:e('targets').value.split(',').map(x=>x.trim()).filter(Boolean),automatic:e('auto').checked}));e('languages').onclick=()=>run(()=>api('/languages'));e('test').onclick=()=>run(()=>api('/test',{text:e('sample').value}));e('queue').onclick=()=>run(()=>api('/catalog',{}));e('progress').onclick=()=>run(()=>api('/catalog'));load();
 </script></html>"""
+
+def translation_table(db):
+    db.execute("CREATE TABLE IF NOT EXISTS sr_translations (item TEXT NOT NULL, field TEXT NOT NULL, locale TEXT NOT NULL, source_lang TEXT NOT NULL, original TEXT NOT NULL, translated TEXT, status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, retry_at REAL NOT NULL DEFAULT 0, PRIMARY KEY(item,field,locale))")
+
+async def reconcile_translations(force=False):
+    settings=translation_settings()
+    if not settings.automatic and not force:
+        return 0
+    async with httpx.AsyncClient(base_url=os.environ["ERPNEXT_URL"].rstrip("/"),timeout=40) as client:
+        await menu_login(client)
+        items=await menu_list(client,"Item",["name","item_name","description"])
+    from html.parser import HTMLParser
+    class Plain(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.parts=[]
+        def handle_data(self,data):
+            self.parts.append(data)
+        def handle_starttag(self,tag,attrs):
+            if tag in ("br","p","div","li"):
+                self.parts.append(" ")
+    count=0
+    with closing(assignment_db()) as db:
+        with db:
+            translation_table(db)
+            for item in items:
+                parser=Plain()
+                parser.feed(item.get("description") or "")
+                for field,original in (("item_name",item.get("item_name") or ""),("description","".join(parser.parts).strip())):
+                    for locale in set(settings.targets)-{settings.source}:
+                        if not original:
+                            db.execute("DELETE FROM sr_translations WHERE item=? AND field=? AND locale=?",(item["name"],field,locale))
+                            continue
+                        cur=db.execute("""INSERT INTO sr_translations(item,field,locale,source_lang,original) VALUES(?,?,?,?,?)
+                        ON CONFLICT(item,field,locale) DO UPDATE SET source_lang=excluded.source_lang,original=excluded.original,translated=NULL,status='pending',attempts=0,retry_at=0
+                        WHERE original!=excluded.original OR source_lang!=excluded.source_lang""",(item["name"],field,locale,settings.source,original))
+                        count+=cur.rowcount
+    return count
+
+async def process_translation_jobs():
+    import time
+    settings=translation_settings()
+    with closing(assignment_db()) as db:
+        translation_table(db)
+        rows=db.execute("SELECT item,field,locale,source_lang,original,attempts FROM sr_translations WHERE status IN ('pending','failed') AND retry_at<=? ORDER BY retry_at LIMIT 20",(time.time(),)).fetchall()
+    async with httpx.AsyncClient(timeout=30,follow_redirects=False,trust_env=False) as client:
+        for item,field,locale,source,original,attempts in rows:
+            if locale not in settings.targets or source!=settings.source:
+                continue
+            try:
+                payload={"q":original,"source":source,"target":locale,"format":"text"}
+                if os.environ.get("LIBRETRANSLATE_API_KEY"):
+                    payload["api_key"]=os.environ["LIBRETRANSLATE_API_KEY"]
+                res=await client.post(settings.url.rstrip("/")+"/translate",json=payload)
+                res.raise_for_status()
+                translated=res.json()["translatedText"]
+                if not isinstance(translated,str):
+                    raise ValueError()
+                status="ready"
+            except (httpx.HTTPError,ValueError,KeyError):
+                translated=None
+                status="failed"
+            with closing(assignment_db()) as db:
+                with db:
+                    db.execute("UPDATE sr_translations SET translated=?,status=?,attempts=?,retry_at=? WHERE item=? AND field=? AND locale=? AND source_lang=? AND original=?",(translated,status,attempts+1,time.time()+min(3600,30*2**min(attempts,7)) if status=="failed" else 0,item,field,locale,source,original))
+            if status=="failed":
+                break
+
+async def translation_worker():
+    import asyncio,logging
+    while True:
+        try:
+            await reconcile_translations()
+            await process_translation_jobs()
+        except Exception:
+            logging.getLogger("smartrestaurant").warning("Translation worker cycle failed")
+        await asyncio.sleep(60)
+
+@app.on_event("startup")
+async def start_translation_worker():
+    import asyncio
+    app.state.translation_task=asyncio.create_task(translation_worker())
+
+@app.on_event("shutdown")
+async def stop_translation_worker():
+    import asyncio
+    task=getattr(app.state,"translation_task",None)
+    if task:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+@app.post("/api/setup/translation/catalog")
+async def queue_catalog_translations(x_setup_key: str=Header(default="")):
+    get_item_code_settings(x_setup_key)
+    return {"queued":await reconcile_translations(force=True)}
+
+@app.get("/api/setup/translation/catalog")
+def catalog_translation_status(x_setup_key: str=Header(default="")):
+    get_item_code_settings(x_setup_key)
+    with closing(assignment_db()) as db:
+        translation_table(db)
+        rows=db.execute("SELECT item,field,locale,original,translated,status FROM sr_translations ORDER BY item,field,locale").fetchall()
+    return [{"item":r[0],"field":r[1],"locale":r[2],"original":r[3],"translation":r[4],"status":r[5]} for r in rows]
