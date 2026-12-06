@@ -3,7 +3,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 
-app = FastAPI(title="SmartRestaurant", version="0.1.60-dev")
+app = FastAPI(title="SmartRestaurant", version="0.1.61-dev")
 
 @app.get("/health")
 def health():
@@ -1874,7 +1874,7 @@ def pos_page():
     return """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SmartRestaurant POS</title><style>body{font:16px system-ui;margin:16px;background:#f4f5f7;color:#18202a}header{display:flex;gap:12px;flex-wrap:wrap;align-items:center}main{display:grid;grid-template-columns:2fr 1fr;gap:16px}section,aside{background:white;padding:16px;border-radius:12px}#items{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}button,select,input{font:inherit;padding:10px;border:1px solid #ccc;border-radius:8px;background:white}button{cursor:pointer}#items button{text-align:left;min-height:100px}img{width:100%;height:100px;object-fit:cover;border-radius:6px}.line{display:flex;gap:8px;align-items:center;margin:10px 0}.line span{flex:1}@media(max-width:700px){main{grid-template-columns:1fr}}</style><header><h2>SmartRestaurant POS</h2><a href="/employee">Кабинет</a><select id="profile"></select><select id="room"></select><button id="refresh">Обновить</button></header><p id="status">Загрузка...</p><main><section><input id="search" placeholder="Поиск блюда"><select id="group"></select><div id="items"></div></section><aside><h2>Корзина</h2><div id="cart"></div><h3 id="total"></h3><button id="clear">Очистить</button><p>Тестовый режим: без оплаты и записи заказа.</p></aside></main><dialog id="custom" style="width:min(420px,85vw);border:0;border-radius:12px;padding:20px"><h2 id="customTitle"></h2><div id="customRows"></div><h3 id="customTotal"></h3><button id="customAdd">Добавить в корзину</button><button id="customCancel">Отмена</button></dialog><script>
 const el=id=>document.getElementById(id);let data=null,cart=new Map();const money=n=>new Intl.NumberFormat('ru',{style:'currency',currency:data.currency}).format(n);
 function options(id,values,selected){el(id).replaceChildren();for(const v of values){const o=new Option(v.label||v.value,v.value);el(id).add(o)}el(id).value=selected}
-async function load(profile='',room=''){el('status').textContent='Загрузка...';try{const r=await fetch('/api/pos/menu?'+new URLSearchParams({profile,room}),{cache:'no-store'});if(r.status===401){location.replace('/login');return}const d=await r.json();if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:'Ошибка загрузки');data=d;cart.clear();options('profile',d.profiles.map(x=>({value:x.name})),d.profile);options('room',d.profiles.find(x=>x.name===d.profile).rooms.map(x=>({value:x})),d.room);options('group',[{value:'',label:'Все категории'},...Array.from(new Set(d.items.map(x=>x.group))).sort().map(x=>({value:x}))],'');el('status').textContent=d.menu+' — '+d.room;render();basket()}catch(e){data=null;cart.clear();el('items').replaceChildren();el('cart').replaceChildren();el('total').textContent='';el('status').textContent=e.message}}
+async function load(profile='',room=''){el('status').textContent='Загрузка...';try{const r=await fetch('/api/pos/menu?'+new URLSearchParams({profile,room}),{cache:'no-store'});if(r.status===401){location.replace(new URLSearchParams(location.search).get('kiosk')==='1'?'/kiosk/pos':'/login');return}const d=await r.json();if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:'Ошибка загрузки');data=d;cart.clear();options('profile',d.profiles.map(x=>({value:x.name})),d.profile);options('room',d.profiles.find(x=>x.name===d.profile).rooms.map(x=>({value:x})),d.room);options('group',[{value:'',label:'Все категории'},...Array.from(new Set(d.items.map(x=>x.group))).sort().map(x=>({value:x}))],'');el('status').textContent=d.menu+' — '+d.room;render();basket()}catch(e){data=null;cart.clear();el('items').replaceChildren();el('cart').replaceChildren();el('total').textContent='';el('status').textContent=e.message}}
 function render(){if(!data)return;el('items').replaceChildren();for(const x of data.items){if(el('group').value&&x.group!==el('group').value)continue;if(!(x.name+' '+x.code).toLowerCase().includes(el('search').value.toLowerCase()))continue;const b=document.createElement('button');if(x.image){const img=document.createElement('img');img.src='/images/'+encodeURIComponent(x.code);img.alt=x.name;img.loading='lazy';b.append(img)}const t=document.createElement('div');t.textContent=x.name+' — '+money(x.rate);b.append(t);b.disabled=x.unavailable;b.onclick=()=>customize(x);el('items').append(b)}}
 let pending=null;
 function put(x,selected){const choices=x.modifiers.filter(m=>m.mode!=='required').map((m,i)=>({code:m.code,mode:m.mode,selected:selected[i]}));const key=JSON.stringify([x.code,choices]);const price=Math.round(Number(x.rate)*100)+x.modifiers.filter(m=>m.mode!=='required').reduce((sum,m,i)=>sum+(m.mode==='extra'&&selected[i]?Math.round(Number(m.extra_price)*100):0),0);const notes=x.modifiers.filter(m=>m.mode!=='required').flatMap((m,i)=>m.mode==='extra'&&selected[i]?['+ '+m.name]:m.mode==='removable'&&!selected[i]?['Без '+m.name]:[]);const old=cart.get(key);cart.set(key,{name:x.name,price,notes,n:(old?.n||0)+1});basket()}
@@ -1895,4 +1895,29 @@ async def local_test_ui(request: Request, call_next):
         raw=raw.replace("<meta charset=\"utf-8\">",'<meta charset="utf-8"><script>window.localTest=true;sessionStorage.removeItem("srSetupKey");</script><style>label:has(#sessionKey),#sessionConnect,#sessionLogout,input#key[type=password]{display:none!important}</style>')
         raw=raw.replace('placeholder="Ключ настройки" required','placeholder="Ключ настройки"')
         return HTMLResponse(raw,status_code=response.status_code,headers={"Cache-Control":"no-store"})
+    return response
+
+@app.get("/kiosk")
+@app.get("/kiosk/pos")
+async def kiosk_login(request: Request):
+    import base64
+    from fastapi.responses import RedirectResponse
+    headers={"WWW-Authenticate":'Basic realm="SmartRestaurant Kiosk", charset="UTF-8"',"Cache-Control":"no-store"}
+    authorization=request.headers.get("authorization","")
+    if not authorization.lower().startswith("basic "):
+        raise HTTPException(401,"Kiosk authentication required",headers=headers)
+    try:
+        raw=base64.b64decode(authorization.split(" ",1)[1],validate=True).decode("utf-8")
+        username,password=raw.split(":",1)
+        if not username or not password or len(username)>254 or len(password)>256:
+            raise ValueError()
+    except (ValueError,UnicodeError):
+        raise HTTPException(401,"Invalid credentials",headers=headers)
+    response=RedirectResponse("/pos?kiosk=1",status_code=303,headers={"Cache-Control":"no-store"})
+    try:
+        await check_native_login(LoginCheck(username=username,password=SecretStr(password)),request,response)
+    except HTTPException as exc:
+        if exc.status_code==401:
+            raise HTTPException(401,"Invalid credentials",headers=headers)
+        raise
     return response
